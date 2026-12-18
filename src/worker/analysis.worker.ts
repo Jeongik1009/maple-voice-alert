@@ -24,7 +24,7 @@ import {
   type DamageModel,
   type StrokeMask,
 } from "../detectors/huntingStop/damage";
-import { expChanged, expRect, expSignature, type ExpSignature } from "../detectors/huntingStop/exp";
+import { EXP_MIN_CHANGED, expDiff, expRect, expSignature, type ExpSignature } from "../detectors/huntingStop/exp";
 import { HuntingStopMachine, type HuntEvent } from "../detectors/huntingStop/stopMachine";
 import { CALIBRATE_MS, DamageCalibrator } from "../detectors/huntingStop/calibrate";
 import { DetectorScheduler, IntervalStats } from "./DetectorScheduler";
@@ -89,7 +89,7 @@ let lastBuffRoi: Img | null = null;
 const buffLog: BuffLogEntry[] = [];
 const alertShots: DiagReport["alertShots"] = [];
 const BUFF_LOG_MAX = 600;
-const ALERT_SHOTS_MAX = 12;
+const ALERT_SHOTS_MAX = 18;
 function logBuff(e: Omit<BuffLogEntry, "wall" | "atMs">) {
   buffLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
   if (buffLog.length > BUFF_LOG_MAX) buffLog.shift();
@@ -208,7 +208,11 @@ let calibResult: CalibStatus["result"] = null;
 const huntLog: HuntLogEntry[] = [];
 const HUNT_LOG_MAX = 4000;
 /** 1초 요약 */
-let huntSec = { start: 0, dmg: 0, exp: false };
+let huntSec = { start: 0, dmg: 0, exp: false, expN: 0 };
+/** 직전 판정의 무활동 초 */
+let idleBefore = 0;
+let expShots = 0;
+const EXP_SHOTS_MAX = 6;
 /** 사냥 멈춤 판정 전에 화면이 이만큼 안 바뀌었으면 '화면 멈춤' 쪽으로 넘긴다 */
 const STILL_BLOCK_MS = 2000;
 let huntCanvas = new OffscreenCanvas(1, 1);
@@ -280,7 +284,8 @@ scheduler.register("hunting", 4, ({ f, t }) => {
   // 첫 판정(비교할 직전 프레임 없음)은 데미지로 치지 않는다
   const damage = prevStroke !== null && score >= damageModel.threshold;
   const sig = expSignature(img, er, { x: band.left, y: band.top });
-  const exp = expChanged(prevExp, sig);
+  const expN = prevExp ? expDiff(prevExp, sig) : -1;
+  const exp = expN >= EXP_MIN_CHANGED;
   if (calibrator) {
     // 보정은 기본 모델(모든 색)로 센다
     const base = damageModel === DEFAULT_MODEL ? cur : strokeMask(img, off(pa.area), DEFAULT_MODEL, pa.excludes.map(off));
@@ -312,14 +317,28 @@ scheduler.register("hunting", 4, ({ f, t }) => {
     logHunt({ type: "alert", state: "stopped", idle: Math.round(res.snap.idleSec * 10) / 10, text: STOP_TEXT });
     shootHunt(w, h, STOP_TEXT);
   } else if (res.alert === "clear") alerts.clear("stop");
+  // 데미지 없이 EXP만 바뀐 순간(무활동이 2초 넘게 이어지던 중)은 EXP 영역 그림을 남긴다. 락 중 EXP가 왜 바뀌는지 보려는 것.
+  if (exp && !damage && idleBefore >= 2 && expShots < EXP_SHOTS_MAX) {
+    expShots++;
+    shootExp(er, band, expN);
+  }
+  idleBefore = res.snap.idleSec;
   // 1초 요약
   if (t - huntSec.start >= 1000) {
     if (huntSec.start > 0)
-      logHunt({ type: "sec", state: res.snap.state, dmg: huntSec.dmg, exp: huntSec.exp, idle: Math.round(res.snap.idleSec * 10) / 10 });
-    huntSec = { start: t, dmg: 0, exp: false };
+      logHunt({
+        type: "sec",
+        state: res.snap.state,
+        dmg: huntSec.dmg,
+        exp: huntSec.exp,
+        expN: huntSec.expN,
+        idle: Math.round(res.snap.idleSec * 10) / 10,
+      });
+    huntSec = { start: t, dmg: 0, exp: false, expN: 0 };
   }
   huntSec.dmg = Math.max(huntSec.dmg, score);
   huntSec.exp ||= exp;
+  huntSec.expN = Math.max(huntSec.expN, expN);
 });
 let calibPrev: StrokeMask | null = null;
 const STOP_TEXT = "사냥이 멈췄습니다";
@@ -332,6 +351,24 @@ function shootHunt(w: number, h: number, text: string) {
   const wall = Date.now();
   c.convertToBlob({ type: "image/png" }).then((png) => {
     alertShots.push({ wall, text, png });
+    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+  });
+}
+
+/** EXP 영역(위아래 여유 포함, 원래 크기)을 진단 리포트에 남긴다 */
+function shootExp(er: { left: number; top: number; right: number; bottom: number }, band: { left: number; top: number }, n: number) {
+  const pad = 20;
+  const x = Math.max(0, er.left - band.left - pad);
+  const y = Math.max(0, er.top - band.top - pad);
+  const w = Math.min(huntCanvas.width - x, er.right - er.left + 2 * pad);
+  const h = Math.min(huntCanvas.height - y, er.bottom - er.top + 2 * pad);
+  if (w <= 0 || h <= 0) return;
+  const c = new OffscreenCanvas(w, h);
+  c.getContext("2d")!.drawImage(huntCanvas, x, y, w, h, 0, 0, w, h);
+  const wall = Date.now();
+  logHunt({ type: "event", state: hunt.current, text: `데미지 없이 EXP 영역 변화(${n}칸)` });
+  c.convertToBlob({ type: "image/png" }).then((png) => {
+    alertShots.push({ wall, text: `EXP 영역 변화(${n}칸)`, png });
     if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
   });
 }
@@ -480,7 +517,9 @@ function startSession() {
   session = "waiting";
   if (settings.enabled.stop) hunt.start();
   resetHuntFrames();
-  huntSec = { start: 0, dmg: 0, exp: false };
+  huntSec = { start: 0, dmg: 0, exp: false, expN: 0 };
+  idleBefore = 0;
+  expShots = 0;
   logHunt({ type: "session", text: "start" });
 }
 

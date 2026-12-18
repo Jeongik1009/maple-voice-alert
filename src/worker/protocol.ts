@@ -69,6 +69,8 @@ export interface HuntLogEntry {
   dmg?: number;
   /** sec: 그 1초 동안 EXP가 바뀌었는지 */
   exp?: boolean;
+  /** sec: 그 1초 동안 EXP 영역에서 밝음↔어두움이 뒤집힌 칸 수 최대값(6 이상이면 "변화") */
+  expN?: number;
   idle?: number;
   text?: string;
 }

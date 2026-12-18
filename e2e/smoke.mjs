@@ -308,7 +308,7 @@ try {
     const res = await page.evaluate(() => window.__mva.store.get().status?.calib?.result);
     const saved = await page.evaluate(() => window.__mva.store.get().damageModel);
     const txt = await page.getByTestId("calib-state").textContent();
-    check("데미지 스킨 보정 → 완료, 기준값 저장", !!res?.ok && !!saved && saved.threshold >= 500 && txt.includes("보정 완료"), `${txt} / 기준 ${saved?.threshold}`);
+    check("데미지 스킨 보정 → 완료, 기준값 저장", !!res?.ok && !!saved && saved.threshold >= 2000 && txt.includes("보정 완료"), `${txt} / 기준 ${saved?.threshold}`);
     await page.locator("details#calib").screenshot({ path: resolve(out, "calib.png") });
   }
   // 락: 02만 튼다(정지 화면이지만 밝기를 흔들어 '화면 멈춤'은 아님)
@@ -361,7 +361,7 @@ try {
     const types = new Set(hl.map((e) => e.type));
     check(
       "진단 리포트에 사냥 기록(1초 요약·상태 바뀜·멈춤 알림·보정)과 멈춤 순간 그림",
-      ["sec", "event", "alert", "calib"].every((t) => types.has(t)) && rep.alertShots.some((a) => a.text === "사냥이 멈췄습니다") && rep.worker.damageModel.threshold >= 500,
+      ["sec", "event", "alert", "calib"].every((t) => types.has(t)) && rep.alertShots.some((a) => a.text === "사냥이 멈췄습니다") && rep.worker.damageModel.threshold >= 2000,
       `${[...types].join(",")} / 그림 ${rep.alertShots.map((a) => a.text).join(",")}`,
     );
     const idles = hl.filter((e) => e.type === "alert").map((e) => e.idle);

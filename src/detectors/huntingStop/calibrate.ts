@@ -1,17 +1,16 @@
-import { DEFAULT_MODEL, HUE_BINS, type DamageModel } from "./damage";
+import { DEFAULT_MODEL, HUE_BINS, MAX_THRESHOLD, MIN_THRESHOLD, type DamageModel } from "./damage";
 
 /**
  * 데미지 스킨 보정(FR-6.3 [권장]). 정상 사냥 중 약 30초 동안 판정마다
  * "새로 생긴 획 픽셀 수"와 그 색 분포를 모아 사용자 데미지 스킨에 맞는 색·임계값을 만든다.
  * - 색: 모인 픽셀의 3% 이상을 차지한 색상 칸만 남긴다(무채색은 항상 허용).
- * - 임계값: 데미지가 보인 판정들의 하위 25% 값의 20%. 기본값보다 낮추지 않고(낮추면 잡음에 "활동"으로 속기 쉬움),
- *   1200보다 높이지 않는다(높이면 데미지가 드문 순간을 놓쳐 잘못 울릴 수 있음. 오탐 0회가 우선).
+ * - 임계값: 데미지가 보인 판정들의 하위 25% 값의 30%를 MIN_THRESHOLD~MAX_THRESHOLD(2000~4000)로 자른다.
+ *   낮추면 락 상태의 효과 움직임(실측 약 450~1400)에 "활동"으로 속고, 높이면 데미지가 드문 순간을 놓쳐 잘못 울린다.
  */
 export const CALIBRATE_MS = 30_000;
 /** 데미지가 보인 판정이 이보다 적으면 실패 */
 export const MIN_ACTIVE_SAMPLES = 8;
 const HUE_SHARE = 0.03;
-const MAX_THRESHOLD = 1200;
 
 export interface CalibrationResult {
   ok: boolean;
@@ -60,7 +59,7 @@ export function makeModel(scores: number[], hist: number[], now: number): Calibr
     };
   }
   const p25 = active[Math.floor(active.length * 0.25)];
-  const threshold = Math.round(Math.min(MAX_THRESHOLD, Math.max(DEFAULT_MODEL.threshold, p25 * 0.2)));
+  const threshold = Math.round(Math.min(MAX_THRESHOLD, Math.max(MIN_THRESHOLD, p25 * 0.3)));
   const colored = hist.slice(0, 12).reduce((a, b) => a + b, 0);
   const hues = hist.slice(0, 12).map((n) => colored > 0 && n / colored >= HUE_SHARE);
   return {

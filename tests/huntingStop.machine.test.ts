@@ -2,7 +2,8 @@ import { describe, expect, test } from "vitest";
 import { FakeClock } from "../src/core/clock";
 import { FIRST_ACTIVITY_WAIT_MS, HuntingStopMachine, type HuntInput } from "../src/detectors/huntingStop/stopMachine";
 import { makeModel, DamageCalibrator, MIN_ACTIVE_SAMPLES } from "../src/detectors/huntingStop/calibrate";
-import { DEFAULT_MODEL } from "../src/detectors/huntingStop/damage";
+import { DEFAULT_MODEL, MAX_THRESHOLD, MIN_THRESHOLD } from "../src/detectors/huntingStop/damage";
+import { loadDamageModel } from "../src/storage/damageModel";
 
 const quiet: HuntInput = { damage: false, exp: false, blocked: false };
 const dmg: HuntInput = { damage: true, exp: false, blocked: false };
@@ -142,8 +143,8 @@ describe("데미지 스킨 보정", () => {
     expect(r.activeSamples).toBe(0);
   });
 
-  test("정상 사냥 점수로 임계값을 만든다(기본값보다 낮추지 않음), 많이 나온 색만 남긴다", () => {
-    const scores = [...new Array(60).fill(4000), ...new Array(60).fill(0)];
+  test("정상 사냥 점수로 임계값을 만든다(2000~4000 안), 많이 나온 색만 남긴다", () => {
+    const scores = [...new Array(60).fill(10_000), ...new Array(60).fill(0)];
     const hist = new Array(13).fill(0);
     hist[6] = 900; // 하늘색
     hist[9] = 300; // 보라
@@ -151,15 +152,15 @@ describe("데미지 스킨 보정", () => {
     hist[12] = 4000; // 흰색
     const r = makeModel(scores, hist, 123);
     expect(r.ok).toBe(true);
-    expect(r.model!.threshold).toBe(800);
-    // 아주 많아도 1200을 넘지 않는다
-    expect(makeModel(new Array(60).fill(50_000), hist, 0).model!.threshold).toBe(1200);
+    expect(r.model!.threshold).toBe(3000);
+    // 아주 많아도 4000을 넘지 않는다
+    expect(makeModel(new Array(60).fill(50_000), hist, 0).model!.threshold).toBe(MAX_THRESHOLD);
     expect(r.model!.hues![6]).toBe(true);
     expect(r.model!.hues![9]).toBe(true);
     expect(r.model!.hues![1]).toBe(false);
     expect(r.model!.calibratedAt).toBe(123);
     const low = makeModel(new Array(MIN_ACTIVE_SAMPLES).fill(DEFAULT_MODEL.threshold), hist, 0);
-    expect(low.model!.threshold).toBe(DEFAULT_MODEL.threshold);
+    expect(low.model!.threshold).toBe(MIN_THRESHOLD);
   });
 
   test("DamageCalibrator 진행률", () => {
@@ -167,5 +168,20 @@ describe("데미지 스킨 보정", () => {
     expect(k.progress(16_000)).toBeCloseTo(0.5);
     expect(k.done(30_999)).toBe(false);
     expect(k.done(31_000)).toBe(true);
+  });
+});
+
+describe("저장된 보정값 불러오기", () => {
+  const kv = (v: unknown) => ({ getItem: () => JSON.stringify(v), setItem() {} });
+  test("예전 판의 낮은 기준(500~1200)은 2000으로 올리고 색 보정은 살린다", () => {
+    const hues = new Array(12).fill(false).map((_, i) => i === 6);
+    const m = loadDamageModel(kv({ threshold: 800, hues, calibratedAt: 5 }))!;
+    expect(m.threshold).toBe(MIN_THRESHOLD);
+    expect(m.hues).toEqual(hues);
+  });
+  test("너무 높은 값은 4000으로, 이상한 값은 기본값(null)", () => {
+    expect(loadDamageModel(kv({ threshold: 9000 }))!.threshold).toBe(MAX_THRESHOLD);
+    expect(loadDamageModel(kv({ threshold: "x" }))).toBeNull();
+    expect(loadDamageModel(kv(null))).toBeNull();
   });
 });

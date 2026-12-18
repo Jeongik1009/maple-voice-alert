@@ -4,7 +4,7 @@ import { calibrate, type Layout } from "../src/capture/layout/calibrate";
 import { computeRois } from "../src/capture/layout/roi";
 import { crop, type Img, type Rect } from "../src/core/image";
 import { playArea, type PlayArea } from "../src/detectors/huntingStop/playArea";
-import { DEFAULT_MODEL, ROW_STEP, addNewStrokeColors, newStrokeCount, strokeMask, type DamageModel, type StrokeMask } from "../src/detectors/huntingStop/damage";
+import { DEFAULT_MODEL, MAX_THRESHOLD, MIN_THRESHOLD, ROW_STEP, addNewStrokeColors, newStrokeCount, strokeMask, type DamageModel, type StrokeMask } from "../src/detectors/huntingStop/damage";
 import { makeModel } from "../src/detectors/huntingStop/calibrate";
 import { expDiff, expChanged, expRect, expSignature, EXP_MIN_CHANGED } from "../src/detectors/huntingStop/exp";
 
@@ -76,11 +76,12 @@ describe("데미지 스킨(FR-6.3) — 수용 기준: 03은 활동, 02는 데미
     const a = mask("f03").count;
     const b = mask("f02").count;
     expect(a).toBeGreaterThan(8 * b);
-    expect(a).toBeGreaterThan(20 * T);
+    expect(a).toBeGreaterThan(5 * T);
   });
 
-  test("03: 데미지가 떠오르면(4·8px 위로 이동) 새로 생긴 획이 임계값의 10배 이상", () => {
-    for (const s of [4, 8]) expect(newStrokeCount(mask("f03"), mask("f03", shiftUp(imgs.f03, s)))).toBeGreaterThan(10 * T);
+  // 기준이 500일 때는 "10배 이상"이었다. 기준을 2500으로 올린 뒤(실제 락 잡음 450~1400 때문)에도 2배 넘게 남는다.
+  test("03: 데미지가 떠오르면(4·8px 위로 이동) 새로 생긴 획이 임계값의 2배 이상", () => {
+    for (const s of [4, 8]) expect(newStrokeCount(mask("f03"), mask("f03", shiftUp(imgs.f03, s)))).toBeGreaterThan(2 * T);
   });
 
   test("02(락): 같은 장면이 이어지면(밝기만 ±2% 흔들림) 새로 생긴 획이 임계값 미만", () => {
@@ -95,10 +96,10 @@ describe("데미지 스킨(FR-6.3) — 수용 기준: 03은 활동, 02는 데미
     expect(bitsIn(m, { left: 650, top: 335, right: 735, bottom: 380 })).toBeLessThan(30);
   });
 
-  test("02에 03의 데미지 부분을 붙이면 새로 생긴 획이 임계값의 10배 이상", () => {
+  test("02에 03의 데미지 부분을 붙이면 새로 생긴 획이 임계값의 3배 이상", () => {
     const r = { left: 420, top: 200, right: 1360, bottom: 390 };
     const withDmg = paste(imgs.f02, imgs.f03, r);
-    expect(newStrokeCount(mask("f02", withDmg), mask("f02"))).toBeGreaterThan(10 * T);
+    expect(newStrokeCount(mask("f02", withDmg), mask("f02"))).toBeGreaterThan(3 * T);
   });
 
   test.each(["f01", "f04", "f05"] as Key[])("%s: 움직이지 않는 글씨·장식은 같은 장면이 이어지면 빠진다", (k) => {
@@ -117,7 +118,8 @@ describe("데미지 스킨(FR-6.3) — 수용 기준: 03은 활동, 02는 데미
     const r = makeModel(scores, hist, 1);
     expect(r.ok).toBe(true);
     const m = r.model!;
-    expect(m.threshold).toBeGreaterThan(DEFAULT_MODEL.threshold);
+    expect(m.threshold).toBeGreaterThanOrEqual(MIN_THRESHOLD);
+    expect(m.threshold).toBeLessThanOrEqual(MAX_THRESHOLD);
     expect(newStrokeCount(mask("f03", imgs.f03, m), mask("f03", shiftUp(imgs.f03, 4), m))).toBeGreaterThan(2 * m.threshold);
     expect(newStrokeCount(mask("f02", bright(imgs.f02, 1.02), m), mask("f02", bright(imgs.f02, 0.98), m))).toBeLessThan(m.threshold / 4);
     // 02 위에 03 데미지가 새로 뜨면 보정 모델로도 있음
