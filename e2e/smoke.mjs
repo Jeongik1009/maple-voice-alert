@@ -195,6 +195,24 @@ try {
   check("쿠폰 N=320 → '경험치 3배 쿠폰 곧 종료됩니다'를 한 번만", said.filter((t) => t === "경험치 3배 쿠폰 곧 종료됩니다").length === 1, JSON.stringify(said));
   check("02 → 03 사이 다른 알림 없음(오인식 없음)", said.length === 2, JSON.stringify(said));
 
+  // 진단 리포트: 버프 기록·음성 기록·알림 순간 버프창 그림이 들어 있다(점수 매기기용)
+  {
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "진단 리포트 받기" }).click()]);
+    const zipPath = resolve(out, "diag.zip");
+    await dl.saveAs(zipPath);
+    const { execFileSync } = await import("node:child_process");
+    const list = execFileSync("unzip", ["-Z1", zipPath]).toString().trim().split("\n");
+    const rep = JSON.parse(execFileSync("unzip", ["-p", zipPath, "report.json"]).toString());
+    const types = new Set(rep.worker.buffLog.map((e) => e.type));
+    const shots = list.filter((n) => n.startsWith("alerts/"));
+    const starts = rep.speech.filter((e) => e.type === "request" && /남았습니다|종료됩니다/.test(e.text));
+    check(
+      "진단 리포트에 버프 기록(처음 봄·확정·알림), 음성 기록, 알림 순간 버프창 그림",
+      ["seen", "confirmed", "alert"].every((t) => types.has(t)) && starts.length >= 2 && shots.length >= 1,
+      `기록 ${[...types].join(",")} / 음성 ${starts.length} / 그림 ${shots.join(",")}`,
+    );
+  }
+
   // 아이콘 등록: 지금 화면 칸을 크게 보여 주고, 견본 저장·지우기가 된다.
   await page.locator("details#icons > summary").click();
   await page.getByTestId("pick-cells").click();

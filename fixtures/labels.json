@@ -69,6 +69,21 @@
       "rune": false,
       "lie_detector": false,
       "hunting": "unknown"
+    },
+    "05_real_window_buffs_1368x800.png": {
+      "note": "사용자 PC Edge 창 공유 원본 프레임(M1 진단 리포트). 04와 같은 창 크기. 7:23 칸은 가운데 ':'이 흐려서 M1 첫 배포에서 못 읽었음(회귀 확인용).",
+      "game_rect": { "left": 1, "top": 31, "right": 1367, "bottom": 799, "verified": false },
+      "buffbar": {
+        "timer_readings_center": ["5:10", "1:16", "1:16", "1:16", "1:10", "7:23"],
+        "minute_readings_bottom_left": [],
+        "stack_counts_bottom_right_ignore": ["5"],
+        "classified": [],
+        "verified": false,
+        "note": "M1 진단 프레임을 보고 적은 추정값. 야누스·파운틴·쿠폰·비약 아이콘 없음"
+      },
+      "rune": false,
+      "lie_detector": false,
+      "hunting": "unknown"
     }
   },
   "minimap": {

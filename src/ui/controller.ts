@@ -1,7 +1,7 @@
 import { connectSource, type FrameSource } from "../capture/FrameSource";
 import { isWindowSurface, startDisplaySource } from "../capture/displaySource";
 import { startImageReplay, startVideoReplay, type ReplaySource } from "../capture/replaySource";
-import { Speaker } from "../alerts/speaker";
+import { Speaker, type SpeechLogEntry } from "../alerts/speaker";
 import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../storage/settings";
@@ -65,6 +65,8 @@ export class Controller {
   private pending = new Map<number, (m: FromWorker) => void>();
   onDebugFrame: (f: DebugFrame) => void = (f) => f.bmp.close();
   pipWindow: Window | null = null;
+  /** 음성 기록(진단 리포트용, 최근 400건) */
+  private speechLog: SpeechLogEntry[] = [];
 
   constructor() {
     this.worker = new Worker(new URL("../worker/analysis.worker.ts", import.meta.url), { type: "module" });
@@ -72,6 +74,10 @@ export class Controller {
     const s = this.store.get().settings;
     this.speaker = new Speaker({ rate: s.ttsRate, volume: s.ttsVolume, voiceURI: s.ttsVoice });
     this.speaker.onEnded = (id) => this.post({ t: "speechEnded", id });
+    this.speaker.onLog = (e) => {
+      this.speechLog.push(e);
+      if (this.speechLog.length > 400) this.speechLog.shift();
+    };
     const listVoices = (v: SpeechSynthesisVoice[]) => v.map((x) => ({ uri: x.voiceURI, name: describeVoice(x) }));
     this.speaker.onVoices = (v) => this.store.set({ voices: listVoices(v) });
     this.store.set({ voices: listVoices(this.speaker.koreanVoices()) });
@@ -328,10 +334,10 @@ export class Controller {
 
   /** §11 미결 사항 확인용 진단 리포트(report.json + 현재 프레임 PNG). */
   async downloadDiagnostics() {
-    const diag = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
+    const { alertShots, ...diag } = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M1 (ui v0.4)",
+      app: "maple-voice-alert M1.1 (ui v0.4)",
       templates: this.store.get().templates.map((t) => ({ cls: t.cls, user: t.user })),
       buffs: this.store.get().status?.buffs ?? [],
       userAgent: navigator.userAgent,
@@ -345,12 +351,23 @@ export class Controller {
       },
       source: this.src ? { kind: this.src.kind, ...this.src.info(), mode: this.store.get().source?.mode } : null,
       settings: this.store.get().settings,
-      worker: diag as DiagReport,
+      worker: diag as Omit<DiagReport, "alertShots">,
+      // 음성 기록: request(알림이 메인에 도착) → start(실제 소리 시작) → end. buffLog의 alert와 wall 시각으로 맞춰 본다.
+      speech: this.speechLog,
+      alertShots: alertShots.map((a) => ({ wall: a.wall, text: a.text, file: shotName(a.wall) })),
     };
     const entries: ZipEntry[] = [{ name: "report.json", data: new TextEncoder().encode(JSON.stringify(report, null, 2)) }];
     if (frame?.blob) entries.push({ name: `frame_${frame.w}x${frame.h}.png`, data: new Uint8Array(await frame.blob.arrayBuffer()) });
+    for (const a of alertShots) entries.push({ name: shotName(a.wall), data: new Uint8Array(await a.png.arrayBuffer()), date: new Date(a.wall) });
     download(makeZip(entries), `maple-diagnostics-${stamp()}.zip`);
   }
+}
+
+/** 알림 순간 버프창 그림 파일 이름(한국 시간 기준 시:분:초.밀리초) */
+function shotName(wall: number) {
+  const d = new Date(wall);
+  const p = (n: number, w = 2) => String(n).padStart(w, "0");
+  return `alerts/${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}.png`;
 }
 
 function stamp() {

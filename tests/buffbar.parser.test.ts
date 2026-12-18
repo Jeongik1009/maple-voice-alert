@@ -11,6 +11,7 @@ const EXPECTED: Record<FixtureKey, number[]> = {
   f02: [13, 1, 12, 4, 1],
   f03: [13, 4, 12, 4, 1], // 첫 줄은 손으로 자르며 위가 잘림
   f04: [9, 11],
+  f05: [9, 12],
 };
 
 function rows(cells: Cell[]) {
@@ -25,14 +26,14 @@ function rows(cells: Cell[]) {
 
 const data: Partial<Record<FixtureKey, { img: Img; roi: Rect; cells: Cell[] }>> = {};
 beforeAll(async () => {
-  for (const k of ["f01", "f02", "f03", "f04"] as FixtureKey[]) {
+  for (const k of ["f01", "f02", "f03", "f04", "f05"] as FixtureKey[]) {
     const { img, roi } = await loadWithBuffRoi(k);
     data[k] = { img, roi, cells: findCells(img, roi) };
   }
 });
 
 describe("버프창 Parser: 아이콘 칸 찾기", () => {
-  for (const k of ["f01", "f02", "f03", "f04"] as FixtureKey[]) {
+  for (const k of ["f01", "f02", "f03", "f04", "f05"] as FixtureKey[]) {
     it(`${k}: 줄별 칸 수가 눈으로 센 값과 같다`, () => {
       const r = rows(data[k]!.cells);
       expect(r.map((x) => x.length)).toEqual(EXPECTED[k]);

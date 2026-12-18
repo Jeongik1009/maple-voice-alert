@@ -196,6 +196,9 @@ export function readCenter(inner: Img): Reading | null {
   if (m) return { sec: Number(m[1]) * 60 + Number(m[2]), precision: "second", text: t };
   m = /^([1-5]?\d)$/.exec(t);
   if (m) return { sec: Number(m[1]), precision: "second", text: t };
+  // 가운데 표시는 SS 또는 M:SS뿐이라 세 자리는 ':'을 놓친 것이다(실제 창 공유에서 ':'이 흐린 경우, fixture 05의 7:23).
+  m = /^(\d)([0-5]\d)$/.exec(t);
+  if (m) return { sec: Number(m[1]) * 60 + Number(m[2]), precision: "second", text: `${m[1]}:${m[2]}` };
   return null;
 }
 

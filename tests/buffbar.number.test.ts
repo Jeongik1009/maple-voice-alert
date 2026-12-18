@@ -7,7 +7,7 @@ import { fixturePath } from "./helpers/loadPng";
 import type { Img } from "../src/core/image";
 
 const labels = JSON.parse(readFileSync(fixturePath("labels.json"), "utf8"));
-const KEYS: FixtureKey[] = ["f01", "f02", "f03", "f04"];
+const KEYS: FixtureKey[] = ["f01", "f02", "f03", "f04", "f05"];
 const data: Partial<Record<FixtureKey, { img: Img; cells: Cell[] }>> = {};
 beforeAll(async () => {
   for (const k of KEYS) {

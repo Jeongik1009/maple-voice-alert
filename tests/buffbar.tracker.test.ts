@@ -206,3 +206,23 @@ describe("BuffAlerter", () => {
     expect(al.evaluate([{ ...base, cls: "SOL_JANUS", remainingSec: 5, precision: "second" }], S())).toHaveLength(1);
   });
 });
+
+describe("추적 사건 기록(진단용)", () => {
+  it("처음 봄 → 확정 → 오독 거름 → 갱신 → 끝", () => {
+    const c = new FakeClock(0);
+    const tr = new BuffTracker(c);
+    tr.update([sec("SOL_JANUS", 20)]);
+    c.t = 500;
+    tr.update([sec("SOL_JANUS", 20)]);
+    c.t = 1000;
+    tr.update([sec("SOL_JANUS", 5)]);
+    c.t = 1500;
+    tr.update([sec("SOL_JANUS", 120)]);
+    c.t = 2000;
+    tr.update([sec("SOL_JANUS", 120)]);
+    c.t = 8000;
+    tr.update([]);
+    expect(tr.drainEvents().map((e) => e.type)).toEqual(["seen", "confirmed", "reject", "reject", "renew", "end"]);
+    expect(tr.drainEvents()).toEqual([]);
+  });
+});

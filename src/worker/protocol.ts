@@ -109,6 +109,21 @@ export interface DiagReport {
   detectors: Record<string, DetectorStats>;
   latencyMaxMs: number;
   healthLog: { atMs: number; issues: HealthIssue[] }[];
+  /** 버프 추적·알림 기록(시각: wall = Date.now()). 점수 매기기용 */
+  buffLog: BuffLogEntry[];
+  /** 알림을 올린 순간의 버프창 그림(최근 몇 장) */
+  alertShots: { wall: number; text: string; png: Blob }[];
+}
+
+export interface BuffLogEntry {
+  wall: number;
+  atMs: number;
+  type: "seen" | "confirmed" | "reject" | "correct" | "renew" | "end" | "alert" | "session" | "templates";
+  cls?: BuffClass;
+  text?: string;
+  predicted?: number;
+  /** alert: 그 순간 추적 중이던 버프들의 남은 초 */
+  tracks?: string;
 }
 
 /** Worker → 메인 */

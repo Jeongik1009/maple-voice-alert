@@ -6,7 +6,7 @@ import { BuffAlerter, KIND_OF } from "./buffAlerts";
 import { BUFF_CLASSES, classify, prepare, type BuffClass, type MatchClass, type PreparedTemplate, type Template } from "./matcher";
 import { readCell, type Reading } from "./number";
 import { cellInner, findCells } from "./parser";
-import { BuffTracker, type TrackState } from "./tracker";
+import { BuffTracker, type TrackEvent, type TrackState } from "./tracker";
 
 /** 칸 하나의 판정 결과(디버그 오버레이·등록 화면용). 좌표는 넣은 이미지 기준. */
 export interface CellResult {
@@ -25,6 +25,8 @@ export interface EngineResult {
   cells: CellResult[];
   tracks: TrackState[];
   alerts: AlertSpec[];
+  /** 이번 판정에서 생긴 추적 사건(진단 기록용) */
+  events: TrackEvent[];
 }
 
 /**
@@ -77,7 +79,7 @@ export class BuffBarEngine {
       .map((c) => ({ cls: c.cls, reading: c.reading }));
     const tracks = this.tracker.update(obs);
     const alerts = alertsOn ? this.alerter.evaluate(tracks, settings) : [];
-    return { cells, tracks, alerts };
+    return { cells, tracks, alerts, events: this.tracker.drainEvents() };
   }
 
   reset() {

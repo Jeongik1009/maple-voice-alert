@@ -37,6 +37,16 @@ export interface TrackState {
   text: string;
 }
 
+/** 진단 기록용 사건(진단 리포트의 buffLog) */
+export interface TrackEvent {
+  type: "seen" | "confirmed" | "reject" | "correct" | "renew" | "end";
+  cls: BuffClass;
+  /** 판독 문구 */
+  text?: string;
+  /** 그때의 예측 남은 초 */
+  predicted?: number;
+}
+
 interface Value {
   sec: number;
   precision: "second" | "minute";
@@ -63,6 +73,12 @@ const toValue = (r: Reading): Value =>
 export class BuffTracker {
   private tracks = new Map<BuffClass, Track>();
   private gen = 1;
+  private events: TrackEvent[] = [];
+
+  /** 쌓인 사건을 꺼내고 비운다 */
+  drainEvents(): TrackEvent[] {
+    return this.events.splice(0);
+  }
 
   constructor(private clock: Clock) {}
 
@@ -86,13 +102,18 @@ export class BuffTracker {
         const v = toValue(o.reading);
         t = { cls, generation: this.gen++, confirmed: false, anchor: v, anchorAt: now, last: v, lastSeenAt: now, visible: true, cand: null };
         this.tracks.set(cls, t);
+        this.events.push({ type: "seen", cls, text: v.text });
         continue;
       }
       t.visible = true;
       t.lastSeenAt = now;
       if (o.reading) this.feed(t, toValue(o.reading), now);
     }
-    for (const [cls, t] of this.tracks) if (now - t.lastSeenAt > GONE_MS) this.tracks.delete(cls);
+    for (const [cls, t] of this.tracks)
+      if (now - t.lastSeenAt > GONE_MS) {
+        this.tracks.delete(cls);
+        this.events.push({ type: "end", cls, text: t.last.text, predicted: round1(this.predict(t, now)) });
+      }
     return this.states();
   }
 
@@ -123,6 +144,7 @@ export class BuffTracker {
         t.last = v;
         t.cand = null;
       } else this.accept(t, v, now);
+      if (!t.confirmed) this.events.push({ type: "confirmed", cls: t.cls, text: v.text });
       t.confirmed = true;
       return;
     }
@@ -133,15 +155,20 @@ export class BuffTracker {
       c.v.precision === v.precision &&
       (v.precision === "second" ? Math.abs(v.sec - (c.v.sec - (now - c.at) / 1000)) <= TOL : v.sec === c.v.sec);
     if (same) c!.n++;
-    else t.cand = { v, at: now, n: 1 };
+    else {
+      t.cand = { v, at: now, n: 1 };
+      this.events.push({ type: "reject", cls: t.cls, text: v.text, predicted: round1(this.predict(t, now)) });
+    }
     if (t.cand!.n < CONFIRM) return;
     if (!t.confirmed) {
       // 처음 값이 오독이었다: 새 값으로 다시 시작(아직 확정 전이므로 생애는 그대로)
       this.accept(t, v, now);
       t.confirmed = true;
+      this.events.push({ type: "confirmed", cls: t.cls, text: v.text });
       return;
     }
     const renewed = v.sec > this.predict(t, now) + RENEW && v.sec > t.last.sec + (v.precision === "minute" ? 0 : 1);
+    this.events.push({ type: renewed ? "renew" : "correct", cls: t.cls, text: v.text, predicted: round1(this.predict(t, now)) });
     if (renewed) t.generation = this.gen++;
     this.accept(t, v, now);
   }
@@ -161,5 +188,8 @@ export class BuffTracker {
 
   reset() {
     this.tracks.clear();
+    this.events = [];
   }
 }
+
+const round1 = (x: number) => Math.round(x * 10) / 10;

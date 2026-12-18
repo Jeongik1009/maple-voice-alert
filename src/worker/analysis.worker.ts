@@ -15,7 +15,7 @@ import { KIND_OF } from "../detectors/buffbar/buffAlerts";
 import { BuffBarEngine } from "../detectors/buffbar/engine";
 import { DEFAULT_SETTINGS, type Settings } from "../storage/settings";
 import { DetectorScheduler, IntervalStats } from "./DetectorScheduler";
-import type { BuffStatus, DebugCell, DiagReport, FromWorker, SessionState, StatusSnapshot, ToWorker } from "./protocol";
+import type { BuffLogEntry, BuffStatus, DebugCell, DiagReport, FromWorker, SessionState, StatusSnapshot, ToWorker } from "./protocol";
 
 /**
  * 분석 Worker. 프레임 수신, Detector 실행, 알림 대기열을 모두 여기서 돌린다.
@@ -60,6 +60,14 @@ let buffCells: DebugCell[] = [];
 let buffbarActive = false;
 /** 마지막으로 읽은 버프창 ROI(등록 화면의 "지금 화면에서 고르기"용) */
 let lastBuffRoi: Img | null = null;
+const buffLog: BuffLogEntry[] = [];
+const alertShots: DiagReport["alertShots"] = [];
+const BUFF_LOG_MAX = 600;
+const ALERT_SHOTS_MAX = 12;
+function logBuff(e: Omit<BuffLogEntry, "wall" | "atMs">) {
+  buffLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
+  if (buffLog.length > BUFF_LOG_MAX) buffLog.shift();
+}
 
 const tickStats = new IntervalStats();
 const tickStatsHidden = new IntervalStats();
@@ -117,10 +125,12 @@ function runLayout(f: FrameLike, t: number) {
 }
 scheduler.register("layout", 0.5, ({ f, t }) => runLayout(f, t));
 
-// 버프창(FR-2~4): 2Hz, 버프창 ROI만 읽는다.
+// 버프창(FR-2~4): 4Hz, 버프창 ROI만 읽는다.
+// [권장 변경] SPEC 권장 2Hz → 4Hz. 실제 게임에서 "파운틴 인식이 조금 늦다"는 피드백. 1회 약 13ms라 여유가 있고,
+// 새 아이콘 확정(2번 일치)까지 최대 1초 → 0.5초로 줄어든다.
 let roiCanvas = new OffscreenCanvas(1, 1);
 let roiCtx = roiCanvas.getContext("2d", { willReadFrequently: true })!;
-scheduler.register("buffbar", 2, ({ f }) => {
+scheduler.register("buffbar", 4, ({ f }) => {
   const r = tracker.rois?.buffBar;
   if (!r || layoutLost) return;
   const w = r.right - r.left;
@@ -143,7 +153,21 @@ scheduler.register("buffbar", 2, ({ f }) => {
     cls: c.cls,
     text: c.reading?.text ?? null,
   }));
-  for (const a of res.alerts) alerts.raise(a);
+  for (const e of res.events) logBuff(e);
+  if (res.alerts.length) {
+    const tracks = res.tracks.map((b) => `${b.cls}=${b.remainingSec.toFixed(1)}${b.precision === "minute" ? "m" : "s"}`).join(" ");
+    for (const a of res.alerts) {
+      alerts.raise(a);
+      logBuff({ type: "alert", text: a.text, tracks });
+    }
+    // 알림 순간의 버프창을 남겨 둔다(울린 시점의 실제 숫자 확인용)
+    const text = res.alerts.map((a) => a.text).join(" / ");
+    const wall = Date.now();
+    roiCanvas.convertToBlob({ type: "image/png" }).then((png) => {
+      alertShots.push({ wall, text, png });
+      if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+    });
+  }
 });
 
 // ---------- 프레임 처리 ----------
@@ -240,6 +264,7 @@ function resetBuffs() {
 function startSession() {
   alerts.clearAll();
   resetBuffs();
+  logBuff({ type: "session", text: "start" });
   alerts.unmute();
   health = new HealthMonitor(now());
   if (source === "ended" || source === "none") health.onTrackEnded();
@@ -248,6 +273,7 @@ function startSession() {
 }
 
 function stopSession() {
+  logBuff({ type: "session", text: "stop" });
   alerts.clearAll();
   health = null;
   session = "idle";
@@ -281,7 +307,7 @@ setInterval(() => {
   }
   checkHealth(t);
   alerts.tick();
-  if (t - lastStatusAt >= 500) {
+  if (t - lastStatusAt >= 200) {
     lastStatusAt = t;
     post({ t: "status", s: snapshot(t) });
   }
@@ -291,7 +317,8 @@ function buffStatus(): BuffStatus[] {
   if (!tracker.layout || !buffbarActive || source !== "live") return [];
   return buffbar.tracker
     .states()
-    .filter((b) => b.confirmed && settings.enabled[KIND_OF[b.cls]])
+    // 처음 본 값도 바로 보여 준다(알림은 확정된 추적만)
+    .filter((b) => settings.enabled[KIND_OF[b.cls]])
     .map((b) => ({ cls: b.cls, remainingSec: Math.round(b.remainingSec * 10) / 10, precision: b.precision, visible: b.visible }))
     .sort((a, b) => a.remainingSec - b.remainingSec);
 }
@@ -336,6 +363,8 @@ function diag(): DiagReport {
     detectors: scheduler.stats(),
     latencyMaxMs: Math.round(scheduler.latencyMax),
     healthLog,
+    buffLog,
+    alertShots,
   };
 }
 
@@ -413,6 +442,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       break;
     case "templates":
       buffbar.setTemplates(m.list);
+      logBuff({ type: "templates", text: m.list.map((x) => `${x.cls}${x.user ? "(내 견본)" : ""}`).join(" ") });
       break;
     case "listCells": {
       const img = lastBuffRoi;

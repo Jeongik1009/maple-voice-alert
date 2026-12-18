@@ -11,7 +11,7 @@ beforeAll(async () => {
   templates = (await loadDefaultTemplates()).map(prepare);
 });
 
-const KEYS: FixtureKey[] = ["f01", "f02", "f03", "f04"];
+const KEYS: FixtureKey[] = ["f01", "f02", "f03", "f04", "f05"];
 
 describe("classify: 기본 견본(02에서 자름)", () => {
   for (const k of KEYS) {

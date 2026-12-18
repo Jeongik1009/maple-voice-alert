@@ -17,6 +17,8 @@ export class Speaker {
   private voices: SpeechSynthesisVoice[] = [];
   private current: { id: number; u: SpeechSynthesisUtterance; retried: boolean; timer: number } | null = null;
   onEnded: (id: number) => void = () => {};
+  /** 진단용 기록: 요청·실제 시작·끝·오류·다시 말하기(시각은 Date.now()) */
+  onLog: (e: SpeechLogEntry) => void = () => {};
   onVoices: (v: SpeechSynthesisVoice[]) => void = () => {};
 
   constructor(private opts: SpeakerOptions) {
@@ -81,12 +83,20 @@ export class Speaker {
     const v = (retried ? pickOfflineVoice(this.voices) : null) ?? pickVoice(this.voices, this.opts.voiceURI);
     if (v) u.voice = v;
     // 취소된 이전 발화의 onerror가 늦게 와도 지금 발화를 끝내지 않도록 발화 객체로 구분한다.
+    const log = (type: SpeechLogEntry["type"], extra: Partial<SpeechLogEntry> = {}) =>
+      this.onLog({ at: Date.now(), type, id, text, voice: u.voice?.name ?? null, ...extra });
+    log(retried ? "retry" : "request");
     const done = () => {
-      if (this.current?.u === u) this.finishCurrent(true);
+      if (this.current?.u === u) {
+        log("end");
+        this.finishCurrent(true);
+      }
     };
+    u.onstart = () => log("start");
     u.onend = done;
     u.onerror = (e) => {
       if (this.current?.u !== u) return;
+      log("error", { error: e.error });
       // 끊기(cancel)로 난 오류는 정상 종료로 본다. 그 밖의 오류(network 등)는 오프라인 음성으로 한 번 더.
       if (!retried && e.error !== "interrupted" && e.error !== "canceled") {
         clearTimeout(this.current.timer);
@@ -98,6 +108,7 @@ export class Speaker {
     const limit = 2500 + (text.length * 250) / Math.max(0.5, this.opts.rate);
     const timer = window.setTimeout(() => {
       if (this.current?.u !== u) return;
+      log("timeout");
       if (!this.current.retried) {
         speechSynthesis.cancel();
         this.speak(id, text, true);
@@ -122,4 +133,13 @@ export class Speaker {
     this.current = null;
     if (notify && c.id !== 0) this.onEnded(c.id);
   }
+}
+
+export interface SpeechLogEntry {
+  at: number;
+  type: "request" | "start" | "end" | "error" | "retry" | "timeout";
+  id: number;
+  text: string;
+  voice: string | null;
+  error?: string;
 }
