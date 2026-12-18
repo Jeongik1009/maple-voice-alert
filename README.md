@@ -50,6 +50,7 @@ npm run dev        # 개발 서버 (localhost에서만 화면 공유 가능)
 npm test           # fixture 기반 단위 테스트 (Vitest)
 npm run build      # 정적 빌드 → dist/
 npm run e2e        # 빌드 후 재생 모드 E2E 점검 (Playwright, Chromium 필요)
+APP_URL=https://jeongik1009.github.io/maple-voice-alert/ node e2e/smoke.mjs   # 배포된 사이트 점검
 ```
 
 - 요구사항: [SPEC.md](SPEC.md), 작업 규칙: [CLAUDE.md](CLAUDE.md), 테스트 이미지: [fixtures/](fixtures/README.md)

@@ -14,19 +14,21 @@ const out = resolve(root, "e2e/out");
 const PORT = 4179;
 
 // 자기 프로세스 그룹으로 띄워 끝날 때 그룹째 정리한다(npx 아래 vite가 남지 않게).
-const server = spawn(resolve(root, "node_modules/.bin/vite"), ["preview", "--port", String(PORT), "--strictPort"], {
+const APP_URL = process.env.APP_URL;
+const server = APP_URL ? null : spawn(resolve(root, "node_modules/.bin/vite"), ["preview", "--port", String(PORT), "--strictPort"], {
   cwd: root,
   stdio: "pipe",
   detached: true,
 });
 const stopServer = () => {
+  if (!server) return;
   try {
     process.kill(-server.pid, "SIGTERM");
   } catch {
     /* 이미 종료 */
   }
 };
-await new Promise((res, rej) => {
+if (server) await new Promise((res, rej) => {
   server.stdout.on("data", (d) => String(d).includes(String(PORT)) && res());
   server.on("exit", rej);
   setTimeout(() => rej(new Error("preview 서버 시작 실패")), 20000);
@@ -69,7 +71,7 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(`http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`);
+  await page.goto(APP_URL ?? `http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`);
   await page.getByTestId("debug").check();
   // 0) 공유 없이 사냥 시작 → 헤드리스에서는 공유가 실패한다 → 세션 미시작, "시작합니다"를 말하지 않음
   await page.getByTestId("start").click();
