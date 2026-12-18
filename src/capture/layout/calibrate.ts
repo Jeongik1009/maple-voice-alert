@@ -1,22 +1,26 @@
 import type { Img, Rect } from "../../core/image";
 import { findMinimapFrame, findStatusBars, type MinimapFrame, type StatusBars } from "./anchors";
 import { trimContent } from "./trim";
+import { ROI_SIZE } from "./roi";
 
 /**
  * 앵커와 게임 영역 모서리 사이의 거리(px).
- * fixture 02(1367×763, 원본 1366×768에서 아래 5px만 잘린 것으로 판단)에서 측정했다.
- * 메이플 UI 크기는 해상도와 무관하다는 SPEC 가정(§11 #1)에 기댄다.
- * 실제 공유 프레임(진단 리포트)으로 다시 확인할 잠정값이다.
+ * 사용자 PC의 실제 창 공유 프레임(진단 리포트, 1368×800 창모드와 1920×1080)에서 측정했다.
+ * fixture 04: 위 테두리 1px + 제목 표시줄 30px 아래로 게임 1366×768(x 1~1366, y 31~798).
+ * 두 해상도에서 미니맵 테두리 폭이 같아(210px) UI 크기는 해상도와 무관하다는 가정(§11 #1)도 맞았다.
  */
 export const ANCHOR = {
   /** 게임 왼쪽 끝 → 미니맵 테두리 왼쪽 */
-  mmLeft: 4,
+  mmLeft: 7,
   /** 게임 위쪽 끝 → 미니맵 테두리 위쪽 */
-  mmTop: 67,
+  mmTop: 68,
   /** HP 채움 왼쪽 끝 → 게임 가로 중앙 */
-  hpToCenterX: 97,
-  /** HP 채움 위쪽 끝 → 게임 아래쪽 끝 */
-  hpTopToBottom: 55,
+  hpToCenterX: 94,
+  /**
+   * MP 채움 위쪽 끝 → 게임 아래쪽 끝.
+   * HP 위쪽 끝은 둥근 모서리 때문에 프레임마다 1px씩 흔들려(745/746) 더 안정적인 MP 쪽을 쓴다.
+   */
+  mpTopToBottom: 34,
 } as const;
 
 export interface Layout {
@@ -56,12 +60,16 @@ export function calibrate(img: Img): Layout | null {
   const ch = content.bottom - content.top;
   if (cw < 400 || ch < 300) return null;
 
-  const minimap = findMinimapFrame(img, {
+  // 평소 크기의 미니맵은 왼쪽 위 작은 범위에서 찾고, "+"로 크게 키운 경우에만 넓혀 다시 찾는다.
+  const mmBox = (w: number, h: number) => ({
     left: content.left,
     top: content.top,
-    right: content.left + Math.min(700, Math.floor(cw * 0.55)),
-    bottom: content.top + Math.min(520, Math.floor(ch * 0.7)),
+    right: content.left + Math.min(w, Math.floor(cw * 0.55)),
+    bottom: content.top + Math.min(h, Math.floor(ch * 0.7)),
   });
+  const minimap =
+    findMinimapFrame(img, mmBox(ROI_SIZE.minimapMaxWidth + 20, ROI_SIZE.minimapMaxHeight + 40)) ??
+    findMinimapFrame(img, mmBox(700, 520));
   if (!minimap) return null;
   const statusBars = findStatusBars(img, {
     left: content.left + Math.floor(cw * 0.2),
@@ -75,7 +83,7 @@ export function calibrate(img: Img): Layout | null {
   const left = minimap.left !== null ? minimap.left - ANCHOR.mmLeft : content.left;
   const centerX = statusBars.left + ANCHOR.hpToCenterX;
   const right = 2 * centerX - left;
-  const bottom = statusBars.hpTop + ANCHOR.hpTopToBottom;
+  const bottom = statusBars.mpTop + ANCHOR.mpTopToBottom;
 
   // 앵커끼리 말이 안 되면(미니맵이 HP 바보다 아래 등) 실패
   if (bottom - top < 300 || right - left < 400) return null;

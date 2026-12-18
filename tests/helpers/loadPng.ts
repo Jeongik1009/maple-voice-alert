@@ -21,4 +21,6 @@ export const FULLSCREEN = {
   f01: "fullscreen/01_buffbar_reference_1353x763.png",
   f02: "fullscreen/02_lock_monsters_no_damage_1367x763.png",
   f03: "fullscreen/03_hunting_active_damage_1368x753.png",
+  /** 사용자 PC 실제 창 공유 프레임(진단 리포트): 제목 표시줄·테두리 포함 */
+  f04: "fullscreen/04_real_window_capture_1368x800.png",
 } as const;

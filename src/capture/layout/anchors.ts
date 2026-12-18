@@ -28,40 +28,64 @@ interface Run {
   x1: number; // exclusive
 }
 
+/** 선 위에 미니맵 아이콘(발판, 캐릭터 점 등)이 겹쳐 생긴 끊김은 이 길이까지 이어 본다. */
+const MAX_GAP = 16;
+/** 이어 붙인 구간에서 실제 회색 픽셀이 차지해야 하는 비율 */
+const MIN_COVER = 0.7;
+
+/**
+ * 한 줄(행 또는 열)에서 회색 선 구간을 찾는다. 짧은 끊김은 이어 붙이고,
+ * 회색 비율이 MIN_COVER 이상인 가장 긴 구간을 돌려준다. [시작, 끝) 또는 null.
+ */
+function longestLine(len: number, at: (k: number) => boolean, minLen: number): [number, number] | null {
+  let best: [number, number] | null = null;
+  let segStart = -1;
+  let segEnd = -1;
+  let covered = 0;
+  let runStart = -1;
+  const close = () => {
+    if (segStart >= 0 && segEnd - segStart >= minLen && covered / (segEnd - segStart) >= MIN_COVER)
+      if (!best || segEnd - segStart > best[1] - best[0]) best = [segStart, segEnd];
+  };
+  for (let k = 0; k <= len; k++) {
+    const on = k < len && at(k);
+    if (on && runStart < 0) runStart = k;
+    if (!on && runStart >= 0) {
+      const runEnd = k;
+      if (segStart >= 0 && runStart - segEnd <= MAX_GAP) {
+        segEnd = runEnd;
+        covered += runEnd - runStart;
+      } else {
+        close();
+        segStart = runStart;
+        segEnd = runEnd;
+        covered = runEnd - runStart;
+      }
+      runStart = -1;
+    }
+  }
+  close();
+  return best;
+}
+
 /** 행마다 가장 긴 회색 가로 선을 찾는다. */
 function grayRows(img: Img, r: Rect): Run[] {
   const out: Run[] = [];
   const d = img.data;
   for (let y = r.top; y < r.bottom; y++) {
-    let run = 0;
-    let best = 0;
-    let bestEnd = 0;
-    let i = (y * img.width + r.left) * 4;
-    for (let x = r.left; x < r.right; x++, i += 4) {
-      if (isFrameGray(d, i)) {
-        run++;
-        if (run > best) {
-          best = run;
-          bestEnd = x + 1;
-        }
-      } else run = 0;
-    }
-    if (best >= MIN_LINE) out.push({ y, x0: bestEnd - best, x1: bestEnd });
+    const base = (y * img.width + r.left) * 4;
+    const line = longestLine(r.right - r.left, (k) => isFrameGray(d, base + k * 4), MIN_LINE);
+    if (line) out.push({ y, x0: r.left + line[0], x1: r.left + line[1] });
   }
   return out;
 }
 
+/** x열에서 y0~y1 사이 회색 세로 선의 길이(끊김 이어 붙임). */
 function grayColRun(img: Img, x: number, y0: number, y1: number): number {
   if (x < 0 || x >= img.width) return 0;
-  let run = 0;
-  let best = 0;
-  for (let y = Math.max(0, y0); y < Math.min(img.height, y1); y++) {
-    if (isFrameGray(img.data, (y * img.width + x) * 4)) {
-      run++;
-      if (run > best) best = run;
-    } else run = 0;
-  }
-  return best;
+  const top = Math.max(0, y0);
+  const line = longestLine(Math.min(img.height, y1) - top, (k) => isFrameGray(img.data, ((top + k) * img.width + x) * 4), 1);
+  return line ? line[1] - line[0] : 0;
 }
 
 /** 연속한 행을 하나의 선(두께 2px 내외)으로 묶는다. */

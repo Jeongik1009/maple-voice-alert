@@ -7,12 +7,13 @@ import { calibrate } from "../src/capture/layout/calibrate";
 import { computeRois } from "../src/capture/layout/roi";
 import { LayoutTracker } from "../src/capture/layout/LayoutTracker";
 
-let f: Record<"f01" | "f02" | "f03", Img>;
+let f: Record<"f01" | "f02" | "f03" | "f04", Img>;
 beforeAll(async () => {
   f = {
     f01: await loadFixture(FULLSCREEN.f01),
     f02: await loadFixture(FULLSCREEN.f02),
     f03: await loadFixture(FULLSCREEN.f03),
+    f04: await loadFixture(FULLSCREEN.f04),
   };
 });
 
@@ -52,13 +53,20 @@ describe("앵커: HP/MP 바", () => {
 });
 
 describe("calibrate: 게임 영역", () => {
-  it("02(거의 원본 크기)에서 약 1366×768 영역을 얻는다", () => {
+  it("실제 창 공유 프레임(04)에서 제목 표시줄·테두리를 뺀 정확한 1366×768 영역을 얻는다", () => {
+    const L = calibrate(f.f04)!;
+    expect(L).not.toBeNull();
+    expect(L.game).toEqual({ left: 1, top: 31, right: 1367, bottom: 799 });
+    expect(L.content.top).toBeGreaterThanOrEqual(29);
+  });
+
+  it("02(손으로 자른 원본 크기)에서 약 1366×768 영역을 얻는다", () => {
     const L = calibrate(f.f02)!;
     expect(L).not.toBeNull();
-    expect(L.game.left).toBe(0);
-    expect(L.game.top).toBe(0);
+    expect(Math.abs(L.game.left)).toBeLessThanOrEqual(4);
+    expect(Math.abs(L.game.top)).toBeLessThanOrEqual(2);
     expect(L.game.right - L.game.left).toBe(1366);
-    expect(L.game.bottom - L.game.top).toBe(768);
+    expect(Math.abs(L.game.bottom - L.game.top - 768)).toBeLessThanOrEqual(1);
     expect(L.anchors.minimap).not.toBeNull();
     expect(L.anchors.statusBars).not.toBeNull();
   });
@@ -135,7 +143,7 @@ describe("LayoutTracker: 재보정", () => {
   it("프레임 크기가 바뀌면 다시 보정하고, 검증·재보정 실패가 3회 이어지면 lost", () => {
     const t = new LayoutTracker();
     expect(t.update(f.f02).recalibrated).toBe(true);
-    expect(t.layout?.game.right).toBe(1366);
+    const base = t.layout!.game;
 
     // 같은 크기: 재보정 없음
     expect(t.update(f.f02).recalibrated).toBe(false);
@@ -144,7 +152,7 @@ describe("LayoutTracker: 재보정", () => {
     const w = wrapInWindow(f.f02, { titleBar: 31, border: 1 });
     const res = t.update(w.img);
     expect(res.recalibrated).toBe(true);
-    expect(t.layout?.game.top).toBe(32);
+    expect(t.layout?.game.top).toBe(base.top + w.offsetY);
 
     // 같은 크기인데 화면이 메이플이 아님 → 3회 연속 실패 후 lost
     const black = solid(w.img.width, w.img.height, [0, 0, 0]);

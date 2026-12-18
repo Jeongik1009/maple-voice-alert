@@ -1,5 +1,5 @@
 import { clipRect, type Rect } from "../../core/image";
-import { ANCHOR, type Layout } from "./calibrate";
+import type { Layout } from "./calibrate";
 
 /**
  * 분석 영역. 모두 게임 영역 모서리 기준 오프셋이고, 프레임 안으로 잘린다.
@@ -19,8 +19,9 @@ export interface Rois {
 export const ROI_SIZE = {
   buffBarWidth: 460,
   buffBarHeight: 240,
-  minimapMaxWidth: 700,
-  minimapMaxHeight: 520,
+  /** 실제 화면의 미니맵 테두리는 폭 ~220px, 높이 ~140px. "+"로 키운 경우를 위해 여유를 둔다. */
+  minimapMaxWidth: 400,
+  minimapMaxHeight: 300,
   expHalfLeft: 300,
 } as const;
 
@@ -30,7 +31,7 @@ export function computeRois(L: Layout, frameWidth = L.frameWidth, frameHeight = 
   const gw = g.right - g.left;
   const gh = g.bottom - g.top;
   const cx = Math.round((g.left + g.right) / 2);
-  const hpTop = g.bottom - ANCHOR.hpTopToBottom;
+  const hpTop = L.anchors.statusBars.hpTop;
   const mpBottom = L.anchors.statusBars.mpBottom;
   return {
     buffBar: clipRect(
