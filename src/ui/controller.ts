@@ -6,7 +6,9 @@ import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../storage/settings";
 import { makeZip, type ZipEntry } from "../storage/zip";
-import type { DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
+import type { CellSample, DebugCell, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
+import { loadAllTemplates, removeUserTemplate, resetUserTemplates, saveUserTemplate, toMsg, type TemplateEntry } from "../storage/templates";
+import type { BuffClass } from "../detectors/buffbar/matcher";
 import { createStore } from "./store";
 import type { Layout } from "../capture/layout/calibrate";
 import type { Rois } from "../capture/layout/roi";
@@ -17,6 +19,7 @@ export interface DebugFrame {
   frameH: number;
   layout: Layout | null;
   rois: Rois | null;
+  cells: DebugCell[];
 }
 
 export interface UiState {
@@ -31,6 +34,10 @@ export interface UiState {
   replayPaused: boolean;
   message: string | null;
   log: string[];
+  /** 버프 아이콘 견본(기본 + 사용자) */
+  templates: TemplateEntry[];
+  /** 등록 화면: "지금 화면에서 고르기"로 받은 칸들(null이면 아직 안 누름) */
+  picked: CellSample[] | null;
 }
 
 /** 앱 전체 동작. UI 컴포넌트는 이 객체의 메서드만 부른다. */
@@ -47,6 +54,8 @@ export class Controller {
     replayPaused: false,
     message: null,
     log: [],
+    templates: [],
+    picked: null,
   });
   private worker: Worker;
   private speaker: Speaker;
@@ -69,6 +78,7 @@ export class Controller {
     document.addEventListener("visibilitychange", () => this.post({ t: "visibility", hidden: document.hidden }));
     this.post({ t: "visibility", hidden: document.hidden });
     void this.refreshFrameCount();
+    void this.reloadTemplates();
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []) {
@@ -89,6 +99,7 @@ export class Controller {
         break;
       case "frame":
       case "diag":
+      case "cells":
         this.pending.get(m.reqId)?.(m);
         this.pending.delete(m.reqId);
         break;
@@ -231,6 +242,47 @@ export class Controller {
     this.updateSettings({ ...DEFAULT_SETTINGS, enabled: { ...DEFAULT_SETTINGS.enabled }, theme, ttsVoice });
   }
 
+  // ---------- 버프 아이콘 견본 ----------
+  async reloadTemplates() {
+    const templates = await loadAllTemplates();
+    this.store.set({ templates });
+    this.post({ t: "templates", list: toMsg(templates) });
+  }
+
+  /** 지금 버프창의 칸을 모두 받아 등록 화면에 보여 준다. */
+  async pickCells() {
+    const m = await this.request<Extract<FromWorker, { t: "cells" }>>((reqId) => ({ t: "listCells", reqId }));
+    this.store.set({
+      picked: m.cells,
+      message: m.cells.length ? null : "버프창에서 아이콘 칸을 찾지 못했습니다. 메이플 창을 공유하고 버프를 켠 뒤 다시 눌러 주세요.",
+    });
+  }
+
+  closePicker() {
+    this.store.set({ picked: null });
+  }
+
+  async saveTemplate(cls: BuffClass, rgba: Uint8ClampedArray) {
+    try {
+      await saveUserTemplate(cls, rgba);
+      await this.reloadTemplates();
+      return true;
+    } catch (e) {
+      this.store.set({ message: `견본을 저장하지 못했습니다: ${(e as Error).message}` });
+      return false;
+    }
+  }
+
+  async removeTemplate(id: string) {
+    await removeUserTemplate(id);
+    await this.reloadTemplates();
+  }
+
+  async resetTemplates(cls: BuffClass) {
+    await resetUserTemplates(cls);
+    await this.reloadTemplates();
+  }
+
   // ---------- 프레임·진단 ----------
   async refreshFrameCount() {
     try {
@@ -279,7 +331,9 @@ export class Controller {
     const diag = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M0 (ui v0.3)",
+      app: "maple-voice-alert M1 (ui v0.4)",
+      templates: this.store.get().templates.map((t) => ({ cls: t.cls, user: t.user })),
+      buffs: this.store.get().status?.buffs ?? [],
       userAgent: navigator.userAgent,
       devicePixelRatio: window.devicePixelRatio,
       screen: { w: screen.width, h: screen.height },

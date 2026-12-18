@@ -106,8 +106,12 @@ try {
   // 상태창(PiP). 헤드리스에는 Document PiP가 없어 팝업 창으로 열린다.
   const [pip] = await Promise.all([ctx.waitForEvent("page"), page.getByRole("navigation", { name: "도구" }).getByRole("button", { name: "상태창 열기" }).click()]);
   await pip.setViewportSize({ width: 340, height: 520 });
-  await pip.waitForSelector(".pip .hero-word");
-  check("상태창이 열리고 알리미 상태를 크게 표시", (await pip.locator(".hero-word").textContent()) === "감시 중", await pip.locator(".hero-word").textContent());
+  await pip.waitForSelector(".pip .hero-num", { timeout: 8000 }).catch(() => {});
+  {
+    const label = await pip.locator(".hero-label").textContent();
+    const num = Number((await pip.locator(".hero-num").textContent().catch(() => "")).replace(/[^0-9]/g, ""));
+    check("상태창 가운데에 가장 빨리 끝나는 에르다 파운틴 남은 초(43 근처)를 크게 표시", label === "에르다 파운틴" && num >= 36 && num <= 43, `${label} ${num}`);
+  }
   await pip.screenshot({ path: resolve(out, "pip_running.png") });
 
   // 제목 표시줄 31px + 테두리 1px을 붙인 이미지로 바뀌면 같은 게임 영역이 (1, 32)만큼 밀려야 한다.
@@ -156,6 +160,58 @@ try {
   await page.screenshot({ path: resolve(out, "page_dark.png"), fullPage: true });
   await pip.screenshot({ path: resolve(out, "pip_dark.png") });
   await page.getByRole("radio", { name: "라이트" }).click();
+
+  // M1) 버프창: 02 → 03(실제로 약 6초 뒤 화면)을 6초씩 재생. 야누스 N=90, 쿠폰 N=320.
+  await page.evaluate(() => {
+    window.__mva.updateSettings({ janusLeadSec: 90, couponLeadSec: 320 });
+    window.__spoken.length = 0;
+  });
+  await page.locator("details.inner input.small").fill("6");
+  await page.locator("details.inner input.small").dispatchEvent("change");
+  await page.getByTestId("replay-files").setInputFiles([
+    resolve(root, "fixtures/fullscreen/02_lock_monsters_no_damage_1367x763.png"),
+    resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png"),
+  ]);
+  const m1Start = Date.now();
+  await page.waitForFunction(() => window.__mva.store.get().source?.label?.includes("03_hunting"), null, { timeout: 10000 });
+  await page.waitForFunction(() => /^1:\d\d$/.test(document.querySelector('[data-testid="remain-janus"]')?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
+  const janusRemain = await page.getByTestId("remain-janus").textContent();
+  check("알림 표에 솔 야누스 남은 시간(1:21 근처)", /^1:(1\d|2[01])$/.test(janusRemain), janusRemain);
+  check(
+    "알림 표에 파운틴·쿠폰·비약 남은 시간",
+    /초$/.test(await page.getByTestId("remain-fountain").textContent()) &&
+      /^5:\d\d$/.test(await page.getByTestId("remain-coupon").textContent()) &&
+      /^6\d분$/.test(await page.getByTestId("remain-potion").textContent()),
+    [await page.getByTestId("remain-fountain").textContent(), await page.getByTestId("remain-coupon").textContent(), await page.getByTestId("remain-potion").textContent()].join(" / "),
+  );
+  await page.waitForTimeout(2500);
+  await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_buffbar.png") });
+  await pip.screenshot({ path: resolve(out, "pip_buffs.png") });
+  // 02(6초) → 03(6초)까지만 본다. 03 → 02로 되돌아가면 값이 늘어 '갱신'이 되므로 그 전에 센다.
+  await page.waitForTimeout(Math.max(0, 11000 - (Date.now() - m1Start)));
+  const said = await spoken();
+  const janusSaid = said.filter((t) => /^솔 야누스 \d+초 남았습니다$/.test(t));
+  check("야누스 N=90 → '솔 야누스 …초 남았습니다'를 한 번만", janusSaid.length === 1, JSON.stringify(said));
+  check("쿠폰 N=320 → '경험치 3배 쿠폰 곧 종료됩니다'를 한 번만", said.filter((t) => t === "경험치 3배 쿠폰 곧 종료됩니다").length === 1, JSON.stringify(said));
+  check("02 → 03 사이 다른 알림 없음(오인식 없음)", said.length === 2, JSON.stringify(said));
+
+  // 아이콘 등록: 지금 화면 칸을 크게 보여 주고, 견본 저장·지우기가 된다.
+  await page.locator("details#icons > summary").click();
+  await page.getByTestId("pick-cells").click();
+  await page.waitForSelector('[data-testid^="pick-"].pick', { timeout: 5000 }).catch(() => {});
+  const picks = await page.locator(".pick").count();
+  const known = await page.locator(".pick.known").count();
+  check("아이콘 등록: 버프창 칸을 모두 보여 주고 아는 4종을 표시", picks >= 30 && known === 4, `칸 ${picks}개, 인식 ${known}개`);
+  const tile = page.getByTestId("pick-3");
+  await tile.locator("select").selectOption("SMALL_WEALTH_POTION");
+  await tile.getByRole("button", { name: "견본으로 저장" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="tpl-SMALL_WEALTH_POTION"]')?.textContent?.includes("내 견본"), null, { timeout: 5000 }).catch(() => {});
+  check("견본 저장 → 소형 재획비 견본 있음", (await page.getByTestId("tpl-SMALL_WEALTH_POTION").textContent()).includes("내 견본"));
+  await page.locator("details#icons").screenshot({ path: resolve(out, "icon_registry.png") });
+  await page.getByRole("button", { name: "소형 재물 획득의 비약 견본 지우기" }).click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="tpl-SMALL_WEALTH_POTION"]')?.textContent?.includes("등록 필요"), null, { timeout: 5000 }).catch(() => {});
+  check("견본 지우기 → 다시 등록 필요", (await page.getByTestId("tpl-SMALL_WEALTH_POTION").textContent()).includes("등록 필요"));
+  await page.evaluate(() => window.__mva.updateSettings({ janusLeadSec: 10, couponLeadSec: 30 }));
 
   // 4) 탭 숨김 중 Worker 주기: 다른 탭을 앞으로 가져와 20초 측정
   await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png")]);

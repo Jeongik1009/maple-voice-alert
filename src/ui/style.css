@@ -186,7 +186,7 @@ table.rows tbody tr:last-child td:first-child { border-bottom-left-radius: 12px;
 table.rows tbody tr:last-child td:last-child { border-bottom-right-radius: 12px; }
 table.rows .c-use { width: 104px; white-space: nowrap; }
 table.rows .c-state { width: 96px; text-align: center; }
-table.rows .c-remain { width: 92px; text-align: center; color: var(--text-3); }
+table.rows .c-remain { width: 116px; text-align: center; color: var(--text); font-weight: 600; font-size: 13px; }
 table.rows tr.off .item, table.rows tr.off .params { opacity: 0.5; }
 .item { display: flex; align-items: center; gap: 10px; min-width: 170px; }
 .item-name { display: block; font-weight: 600; }
@@ -343,3 +343,28 @@ body.pip-body { background: var(--surface); }
 .pip-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-top: auto; }
 .pip-actions button { min-height: calc(36px * var(--scale)); font-size: calc(13px * var(--scale)); padding: 0 4px; }
 .pip-debug { font-size: calc(11px * var(--scale)); color: var(--text-3); text-align: center; }
+
+/* ---------- 아이콘 등록 ---------- */
+details.registry > summary { cursor: pointer; list-style: none; padding-bottom: 12px; }
+details.registry > summary::-webkit-details-marker { display: none; }
+details.registry > summary::before { content: "›"; font-size: 17px; line-height: 1; color: var(--text-3); transition: transform 0.15s; }
+details.registry[open] > summary::before { transform: rotate(90deg); }
+.registry-body { padding: 0 16px 16px; }
+.registry-body .hint { font-size: 12px; color: var(--text-2); margin: 0 0 10px; line-height: 1.6; }
+.badge.warn { background: var(--p1-soft); color: var(--warn); }
+table.tpl-table td { vertical-align: middle; }
+.guide-img { width: 40px; height: 40px; object-fit: contain; border-radius: 6px; image-rendering: auto; }
+.tpl-list { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tpl { display: inline-flex; align-items: center; gap: 4px; padding: 2px 4px 2px 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-2); }
+.tpl-img { width: 40px; height: 40px; image-rendering: pixelated; border-radius: 4px; }
+.tpl-tag { font-size: 11px; color: var(--text-2); }
+.tpl-del { min-height: 22px; width: 22px; padding: 0; }
+.registry-pick { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; }
+.registry-pick .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
+.picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 10px; }
+.pick { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); }
+.pick.known { border-color: var(--ok); }
+.pick select { width: 100%; font-size: 12px; min-height: 30px; }
+.pick button { width: 100%; font-size: 12px; }
+.pick-note { font-size: 11px; color: var(--text-2); text-align: center; min-height: 16px; }
+.cell-img { image-rendering: pixelated; border-radius: 6px; }

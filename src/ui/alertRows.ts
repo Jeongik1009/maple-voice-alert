@@ -1,5 +1,7 @@
 import type { AlertKind, NumericKey, Settings } from "../storage/settings";
-import type { StatusSnapshot } from "../worker/protocol";
+import type { BuffStatus, StatusSnapshot } from "../worker/protocol";
+import { KIND_OF } from "../detectors/buffbar/buffAlerts";
+import { BUFF_CLASSES, CLASS_NAME, type BuffClass } from "../detectors/buffbar/matcher";
 
 /** 알림 표 한 줄: 무엇을, 어떤 설정값으로 알리는지. */
 export interface AlertRow {
@@ -41,10 +43,10 @@ export const WATCH_ROWS: AlertRow[] = [
  * 해당 단계가 끝나면 여기를 true로 바꾼다.
  */
 export const READY: Record<AlertKind, boolean> = {
-  janus: false,
-  fountain: false,
-  coupon: false,
-  potion: false,
+  janus: true,
+  fountain: true,
+  coupon: true,
+  potion: true,
   stop: false,
   rune: false,
   lie: false,
@@ -52,9 +54,50 @@ export const READY: Record<AlertKind, boolean> = {
 
 export type Tone = "ok" | "warn" | "bad" | "off" | "info" | "";
 
-export function rowStatus(kind: AlertKind, s: Settings, sessionOn: boolean, _status: StatusSnapshot | null): { text: string; tone: Tone; title?: string } {
+/** 그 알림 종류에 속하는 버프 분류(예: coupon → 3배·4배) */
+export const classesOf = (kind: AlertKind): BuffClass[] => BUFF_CLASSES.filter((c) => KIND_OF[c] === kind);
+export const isBuffKind = (kind: AlertKind) => classesOf(kind).length > 0;
+
+/** 남은 시간 표시: 1:21 / 43초 / 65분 */
+export function fmtRemain(b: Pick<BuffStatus, "remainingSec" | "precision">) {
+  if (b.precision === "minute") return `${Math.round(b.remainingSec / 60)}분`;
+  const s = Math.max(0, Math.ceil(b.remainingSec - 0.05));
+  return s >= 60 ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}` : `${s}초`;
+}
+
+export function buffsOf(kind: AlertKind, status: StatusSnapshot | null): BuffStatus[] {
+  return (status?.buffs ?? []).filter((b) => KIND_OF[b.cls] === kind);
+}
+
+/** 알림 표 "남은 시간" 칸. 같은 줄에 둘이면(3배·4배 쿠폰) 이름을 붙인다. */
+export function remainText(kind: AlertKind, status: StatusSnapshot | null): string {
+  const bs = buffsOf(kind, status);
+  if (bs.length === 0) return "--";
+  if (bs.length === 1) return fmtRemain(bs[0]);
+  return bs.map((b) => `${SHORT[b.cls]} ${fmtRemain(b)}`).join(" · ");
+}
+
+const SHORT: Record<BuffClass, string> = {
+  SOL_JANUS: "야누스",
+  ERDA_FOUNTAIN: "파운틴",
+  EXP_COUPON_3X: "3배",
+  EXP_COUPON_4X: "4배",
+  WEALTH_POTION: "재획비",
+  SMALL_WEALTH_POTION: "소형",
+};
+
+export function rowStatus(kind: AlertKind, s: Settings, sessionOn: boolean, status: StatusSnapshot | null): { text: string; tone: Tone; title?: string } {
   if (!s.enabled[kind]) return { text: "꺼짐", tone: "off" };
   if (!READY[kind]) return { text: "준비 중", tone: "info", title: "다음 업데이트에서 인식합니다" };
+  if (isBuffKind(kind) && status) {
+    const cls = classesOf(kind);
+    const missing = cls.filter((c) => status.templatesMissing.includes(c));
+    const hint = missing.length ? `${missing.map((c) => CLASS_NAME[c]).join(", ")}: 아이콘 등록이 필요합니다` : undefined;
+    if (missing.length === cls.length) return { text: "견본 없음", tone: "warn", title: hint };
+    if (buffsOf(kind, status).length > 0) return { text: "추적 중", tone: "ok", title: hint };
+    if (!sessionOn) return { text: "대기", tone: "", title: hint };
+    return { text: status.buffbarActive ? "버프 없음" : "감시 중", tone: status.buffbarActive ? "" : "ok", title: hint };
+  }
   if (!sessionOn) return { text: "대기", tone: "" };
   return { text: "감시 중", tone: "ok" };
 }

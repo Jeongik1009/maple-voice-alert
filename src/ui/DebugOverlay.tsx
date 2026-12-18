@@ -1,11 +1,23 @@
 import { useEffect, useRef } from "preact/hooks";
 import type { Rect } from "../core/image";
 import type { Controller, DebugFrame } from "./controller";
+import type { MatchClass } from "../detectors/buffbar/matcher";
+
+const CELL_LABEL: Record<MatchClass, string> = {
+  SOL_JANUS: "야누스",
+  ERDA_FOUNTAIN: "파운틴",
+  EXP_COUPON_3X: "3배",
+  EXP_COUPON_4X: "4배",
+  WEALTH_POTION: "재획비",
+  SMALL_WEALTH_POTION: "소형",
+  UNKNOWN: "",
+};
 
 /**
  * 화면 공유 미리보기 + 디버그 오버레이(FR-11.3): 분석 중인 프레임 축소본(1초에 한 장)을 보여 주고,
  * boxes가 켜져 있으면 게임 영역·앵커·ROI를 그린다.
- * M1 이후에는 아이콘 칸·인식 숫자·룬 후보·데미지 픽셀 레이어를 여기에 더한다.
+ * 버프창 칸: 분류한 아이콘은 색 상자 + 이름·판독 숫자, 모르는 아이콘(UNKNOWN)은 옅은 상자.
+ * M2 이후에는 룬 후보·데미지 픽셀 레이어를 여기에 더한다.
  */
 export function DebugOverlay({ c, boxes }: { c: Controller; boxes: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -75,4 +87,23 @@ export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame, boxes = true) 
     box(f.rois.minimapSearch, "#60a5fa", "미니맵 탐색", [4, 3], "bottom");
     box(f.rois.expText, "#e879f9", "EXP", [4, 3]);
   }
+  // 버프창 칸
+  ctx.save();
+  ctx.font = "bold 11px sans-serif";
+  for (const cell of f.cells ?? []) {
+    const known = cell.cls !== "UNKNOWN";
+    ctx.strokeStyle = known ? "#34d399" : "rgba(255,255,255,0.35)";
+    ctx.lineWidth = known ? 2 : 1;
+    ctx.strokeRect(cell.x * k, cell.y * k, cell.w * k, cell.h * k);
+    if (!known) continue;
+    const label = `${CELL_LABEL[cell.cls]} ${cell.text ?? "?"}`;
+    const tw = ctx.measureText(label).width + 6;
+    const lx = Math.min(cv.width - tw, Math.max(0, cell.x * k));
+    const ly = (cell.y + cell.h) * k + 1;
+    ctx.fillStyle = "rgba(6,40,30,0.85)";
+    ctx.fillRect(lx, ly, tw, 15);
+    ctx.fillStyle = "#a7f3d0";
+    ctx.fillText(label, lx + 3, ly + 12);
+  }
+  ctx.restore();
 }

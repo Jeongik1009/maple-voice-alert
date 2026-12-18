@@ -3,6 +3,7 @@ import type { Rect } from "../core/image";
 import type { Layout } from "../capture/layout/calibrate";
 import type { Rois } from "../capture/layout/roi";
 import type { HealthIssue } from "../detectors/health/HealthMonitor";
+import type { BuffClass, MatchClass } from "../detectors/buffbar/matcher";
 import type { Settings } from "../storage/settings";
 import type { DetectorStats } from "./DetectorScheduler";
 
@@ -23,7 +24,43 @@ export type ToWorker =
   | { t: "debug"; on: boolean }
   | { t: "grabFrame"; reason: string; reqId: number }
   | { t: "getDiag"; reqId: number }
-  | { t: "testAlert" };
+  | { t: "testAlert" }
+  /** 버프 아이콘 견본(기본 + 사용자). 칸 안쪽 30×30 RGBA */
+  | { t: "templates"; list: TemplateMsg[] }
+  /** 등록 화면: 지금 버프창의 칸을 모두 돌려 달라 */
+  | { t: "listCells"; reqId: number };
+
+export interface TemplateMsg {
+  cls: BuffClass;
+  rgba: Uint8ClampedArray;
+  user: boolean;
+}
+
+/** 상태창·알림 표에 보일 버프 하나 */
+export interface BuffStatus {
+  cls: BuffClass;
+  remainingSec: number;
+  precision: "second" | "minute";
+  visible: boolean;
+}
+
+/** 등록 화면용 칸 하나: 원본 크기 RGBA와 추천 분류 */
+export interface CellSample {
+  rgba: Uint8ClampedArray;
+  cls: MatchClass;
+  best: BuffClass | null;
+  score: number;
+}
+
+/** 디버그 오버레이용 칸(프레임 좌표) */
+export interface DebugCell {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cls: MatchClass;
+  text: string | null;
+}
 
 export interface TickStatsJSON {
   count: number;
@@ -51,6 +88,12 @@ export interface StatusSnapshot {
   tickHidden: TickStatsJSON;
   hidden: boolean;
   hiddenForMs: number;
+  /** 추적 중인 버프·스킬(남은 시간 짧은 순) */
+  buffs: BuffStatus[];
+  /** 견본이 없어 인식할 수 없는 분류 */
+  templatesMissing: BuffClass[];
+  /** 버프창 판정을 한 번이라도 했는지(게임 영역을 찾았는지) */
+  buffbarActive: boolean;
 }
 
 export interface DiagReport {
@@ -72,7 +115,8 @@ export interface DiagReport {
 export type FromWorker =
   | { t: "speech"; cmd: SpeechCommand }
   | { t: "status"; s: StatusSnapshot }
-  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null }
+  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null; cells: DebugCell[] }
+  | { t: "cells"; reqId: number; cells: CellSample[] }
   | { t: "frame"; reqId: number; reason: string; blob: Blob | null; w: number; h: number }
   | { t: "diag"; reqId: number; diag: DiagReport }
   | { t: "log"; msg: string };

@@ -1,6 +1,9 @@
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
+import { BUFF_CLASSES, CLASS_NAME, isBuffClass, type BuffClass } from "../detectors/buffbar/matcher";
+import { GUIDE_URL } from "../storage/templates";
+import type { CellSample } from "../worker/protocol";
 import { SETTING_META, type NumericKey, type ThemeSetting } from "../storage/settings";
-import { BUFF_ROWS, rowStatus, SKILL_ROWS, WATCH_ROWS, type AlertRow } from "./alertRows";
+import { BUFF_ROWS, remainText, rowStatus, SKILL_ROWS, WATCH_ROWS, type AlertRow } from "./alertRows";
 import type { Controller } from "./controller";
 import { DebugOverlay } from "./DebugOverlay";
 import { Icon, type IconName } from "./icons";
@@ -292,7 +295,11 @@ function AlertTable({ c, title, tip, rows, badge, remain = true, footer }: {
                       {stt.text}
                     </span>
                   </td>
-                  {remain && <td class="c-remain mono">--</td>}
+                  {remain && (
+                    <td class="c-remain mono" data-testid={`remain-${r.kind}`}>
+                      {on ? remainText(r.kind, st.status) : "--"}
+                    </td>
+                  )}
                 </tr>
               );
             })}
@@ -332,6 +339,7 @@ function AlertsPanel({ c }: { c: Controller }) {
           </>
         }
       />
+      <IconRegistry c={c} />
       <AlertTable
         c={c}
         title="사냥 감시"
@@ -340,6 +348,150 @@ function AlertsPanel({ c }: { c: Controller }) {
         remain={false}
       />
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- 아이콘 등록(FR-10.2)
+
+/** 30×30 RGBA를 크게(픽셀 그대로) 그린다. */
+function CellImage({ rgba, size = 90, label }: { rgba: Uint8ClampedArray; size?: number; label: string }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const cv = ref.current;
+    if (!cv) return;
+    cv.getContext("2d")!.putImageData(new ImageData(new Uint8ClampedArray(rgba), 30, 30), 0, 0);
+  }, [rgba]);
+  return <canvas ref={ref} class="cell-img" width={30} height={30} style={{ width: `${size}px`, height: `${size}px` }} role="img" aria-label={label} />;
+}
+
+function PickTile({ c, cell, i }: { c: Controller; cell: CellSample; i: number }) {
+  const [cls, setCls] = useState<string>(cell.cls !== "UNKNOWN" ? cell.cls : "");
+  const [saved, setSaved] = useState(false);
+  return (
+    <div class={`pick ${cell.cls !== "UNKNOWN" ? "known" : ""}`} data-testid={`pick-${i}`}>
+      <CellImage rgba={cell.rgba} label={`버프창 ${i + 1}번째 칸`} />
+      <span class="pick-note">
+        {cell.cls !== "UNKNOWN" ? `인식: ${CLASS_NAME[cell.cls]}` : cell.best && cell.score >= 0.5 ? `비슷함: ${CLASS_NAME[cell.best]}` : "모르는 아이콘"}
+      </span>
+      <select
+        aria-label={`${i + 1}번째 칸의 종류`}
+        value={cls}
+        onChange={(e) => {
+          setCls((e.target as HTMLSelectElement).value);
+          setSaved(false);
+        }}
+      >
+        <option value="">고르지 않음</option>
+        {BUFF_CLASSES.map((k) => (
+          <option key={k} value={k}>
+            {CLASS_NAME[k]}
+          </option>
+        ))}
+      </select>
+      <button
+        class={saved ? "" : "primary"}
+        disabled={!isBuffClass(cls) || saved}
+        onClick={async () => {
+          if (isBuffClass(cls) && (await c.saveTemplate(cls, cell.rgba))) setSaved(true);
+        }}
+      >
+        {saved ? "저장됨" : "견본으로 저장"}
+      </button>
+    </div>
+  );
+}
+
+function IconRegistry({ c }: { c: Controller }) {
+  const st = useStore(c.store);
+  const byCls = (k: BuffClass) => st.templates.filter((t) => t.cls === k);
+  const needed = BUFF_CLASSES.filter((k) => byCls(k).length === 0);
+  return (
+    <details class="block registry" id="icons">
+      <summary class="block-head">
+        <h3>아이콘 등록</h3>
+        {needed.length > 0 ? <span class="badge warn">{needed.length}종 등록 필요</span> : <span class="badge">6종 모두 있음</span>}
+        <Tip text="버프 아이콘을 알아보려면 종류마다 견본이 하나 필요합니다. 게임 화면의 버프창에서 바로 골라 등록합니다." />
+      </summary>
+      <div class="registry-body">
+        <p class="hint">
+          야누스·파운틴·3배 쿠폰·재획비는 기본 견본이 들어 있습니다. <b>4배 쿠폰</b>과 <b>소형 재획비</b>는 그 버프를 켠 상태에서 아래
+          "지금 화면에서 고르기"로 한 번 등록해 주세요. 인식이 잘 안 되는 아이콘도 다시 등록하면 내 견본을 먼저 씁니다.
+        </p>
+        <table class="rows tpl-table">
+          <thead>
+            <tr>
+              <th>종류</th>
+              <th>이렇게 생긴 아이콘</th>
+              <th>견본</th>
+              <th class="c-state">상태</th>
+            </tr>
+          </thead>
+          <tbody>
+            {BUFF_CLASSES.map((k) => {
+              const list = byCls(k);
+              const hasUser = list.some((t) => t.user);
+              return (
+                <tr key={k} data-testid={`tpl-${k}`}>
+                  <td>
+                    <span class="item-name">{CLASS_NAME[k]}</span>
+                  </td>
+                  <td>
+                    <img class="guide-img" src={GUIDE_URL[k]} alt={`${CLASS_NAME[k]} 안내 그림`} />
+                  </td>
+                  <td>
+                    <div class="tpl-list">
+                      {list.map((t) => (
+                        <span class="tpl" key={t.id}>
+                          <img class="tpl-img" src={t.url} alt={`${CLASS_NAME[k]} 견본`} />
+                          <span class="tpl-tag">{t.user ? "내 견본" : "기본"}</span>
+                          {t.user && (
+                            <button class="ghost tpl-del" aria-label={`${CLASS_NAME[k]} 견본 지우기`} onClick={() => c.removeTemplate(t.id)}>
+                              <Icon name="x" size={13} />
+                            </button>
+                          )}
+                        </span>
+                      ))}
+                      {hasUser && list.some((t) => !t.user) && (
+                        <button class="link" onClick={() => c.resetTemplates(k)}>
+                          기본 견본으로 되돌리기
+                        </button>
+                      )}
+                    </div>
+                  </td>
+                  <td class="c-state">
+                    {list.length === 0 ? <span class="chip warn">등록 필요</span> : <span class="chip ok">있음</span>}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+        <div class="registry-pick">
+          <div class="row">
+            <button class="primary" onClick={() => c.pickCells()} disabled={!st.source} data-testid="pick-cells">
+              <Icon name="share" size={15} />
+              지금 화면에서 고르기
+            </button>
+            {st.picked && (
+              <button class="ghost" onClick={() => c.closePicker()}>
+                닫기
+              </button>
+            )}
+            {!st.source && <span class="hint">먼저 사냥 시작(화면 공유)을 해 주세요.</span>}
+          </div>
+          {st.picked && st.picked.length > 0 && (
+            <>
+              <p class="hint">버프창에서 찾은 칸을 크게 보여 줍니다. 등록할 칸의 종류를 고르고 "견본으로 저장"을 누르세요. 원본 크기 그대로 저장합니다.</p>
+              <div class="picks">
+                {st.picked.map((cell, i) => (
+                  <PickTile key={i} c={c} cell={cell} i={i} />
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+      </div>
+    </details>
   );
 }
 
@@ -484,7 +636,8 @@ function Guide() {
           <ul>
             <li>메이플 창을 최소화하면 화면을 읽을 수 없습니다. 다른 창 뒤에 두는 것은 괜찮습니다.</li>
             <li>게임 화면은 이 PC 밖으로 나가지 않습니다.</li>
-            <li>스킬·버프·룬·사냥 멈춤 인식은 단계별로 추가되고 있습니다. "준비 중" 표시는 아직 인식하지 않는다는 뜻입니다.</li>
+            <li>스킬·버프는 버프창 아이콘을 읽습니다. 4배 쿠폰·소형 재획비는 처음 한 번 "아이콘 등록"이 필요합니다.</li>
+            <li>룬·사냥 멈춤·거짓말 탐지기 인식은 단계별로 추가되고 있습니다. "준비 중" 표시는 아직 인식하지 않는다는 뜻입니다.</li>
           </ul>
         </div>
       </div>

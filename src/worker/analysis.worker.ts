@@ -11,9 +11,11 @@ import {
   summarizeSmall,
   type HealthIssue,
 } from "../detectors/health/HealthMonitor";
+import { KIND_OF } from "../detectors/buffbar/buffAlerts";
+import { BuffBarEngine } from "../detectors/buffbar/engine";
 import { DEFAULT_SETTINGS, type Settings } from "../storage/settings";
 import { DetectorScheduler, IntervalStats } from "./DetectorScheduler";
-import type { DiagReport, FromWorker, SessionState, StatusSnapshot, ToWorker } from "./protocol";
+import type { BuffStatus, DebugCell, DiagReport, FromWorker, SessionState, StatusSnapshot, ToWorker } from "./protocol";
 
 /**
  * 분석 Worker. 프레임 수신, Detector 실행, 알림 대기열을 모두 여기서 돌린다.
@@ -52,6 +54,12 @@ let fpsWindowStart = now();
 const tracker = new LayoutTracker();
 const alerts = new AlertManager(realClock);
 alerts.addSink({ command: (cmd) => post({ t: "speech", cmd }) });
+
+const buffbar = new BuffBarEngine(realClock);
+let buffCells: DebugCell[] = [];
+let buffbarActive = false;
+/** 마지막으로 읽은 버프창 ROI(등록 화면의 "지금 화면에서 고르기"용) */
+let lastBuffRoi: Img | null = null;
 
 const tickStats = new IntervalStats();
 const tickStatsHidden = new IntervalStats();
@@ -109,6 +117,35 @@ function runLayout(f: FrameLike, t: number) {
 }
 scheduler.register("layout", 0.5, ({ f, t }) => runLayout(f, t));
 
+// 버프창(FR-2~4): 2Hz, 버프창 ROI만 읽는다.
+let roiCanvas = new OffscreenCanvas(1, 1);
+let roiCtx = roiCanvas.getContext("2d", { willReadFrequently: true })!;
+scheduler.register("buffbar", 2, ({ f }) => {
+  const r = tracker.rois?.buffBar;
+  if (!r || layoutLost) return;
+  const w = r.right - r.left;
+  const h = r.bottom - r.top;
+  if (w < 40 || h < 40) return;
+  if (roiCanvas.width !== w || roiCanvas.height !== h) {
+    roiCanvas = new OffscreenCanvas(w, h);
+    roiCtx = roiCanvas.getContext("2d", { willReadFrequently: true })!;
+  }
+  roiCtx.drawImage(f, r.left, r.top, w, h, 0, 0, w, h);
+  const img = roiCtx.getImageData(0, 0, w, h);
+  lastBuffRoi = img;
+  const res = buffbar.process(img, { left: 0, top: 0, right: w, bottom: h }, settings, session === "running");
+  buffbarActive = true;
+  buffCells = res.cells.map((c) => ({
+    x: c.x + r.left,
+    y: c.y + r.top,
+    w: c.w,
+    h: c.h,
+    cls: c.cls,
+    text: c.reading?.text ?? null,
+  }));
+  for (const a of res.alerts) alerts.raise(a);
+});
+
 // ---------- 프레임 처리 ----------
 function onFrame(f: FrameLike) {
   const t = now();
@@ -134,7 +171,7 @@ function onFrame(f: FrameLike) {
       const dw = Math.min(w, 960);
       createImageBitmap(f, { resizeWidth: dw, resizeHeight: Math.round((h * dw) / w) }).then((bmp) =>
         post(
-          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois },
+          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois, cells: buffCells },
           [bmp],
         ),
       );
@@ -176,6 +213,9 @@ async function readLoop(r: ReadableStreamDefaultReader<VideoFrame>) {
 
 function sourceEnded() {
   reader = null;
+  // 프레임이 없으면 버프 남은 시간도 알 수 없다(멈춘 예측값을 보여 주지 않음)
+  resetBuffs();
+  lastBuffRoi = null;
   source = "ended";
   curFrame = null;
   health?.onTrackEnded();
@@ -192,8 +232,14 @@ const HEALTH_KEY: Record<HealthIssue, string> = {
 const P1: Priority = 1;
 const HEALTH_REPEAT_SEC = 10;
 
+function resetBuffs() {
+  buffbar.reset();
+  buffCells = [];
+}
+
 function startSession() {
   alerts.clearAll();
+  resetBuffs();
   alerts.unmute();
   health = new HealthMonitor(now());
   if (source === "ended" || source === "none") health.onTrackEnded();
@@ -241,6 +287,15 @@ setInterval(() => {
   }
 }, 250);
 
+function buffStatus(): BuffStatus[] {
+  if (!tracker.layout || !buffbarActive || source !== "live") return [];
+  return buffbar.tracker
+    .states()
+    .filter((b) => b.confirmed && settings.enabled[KIND_OF[b.cls]])
+    .map((b) => ({ cls: b.cls, remainingSec: Math.round(b.remainingSec * 10) / 10, precision: b.precision, visible: b.visible }))
+    .sort((a, b) => a.remainingSec - b.remainingSec);
+}
+
 function snapshot(t: number): StatusSnapshot {
   const st = health?.check(t);
   return {
@@ -260,6 +315,9 @@ function snapshot(t: number): StatusSnapshot {
     tickHidden: tickStatsHidden.toJSON(),
     hidden,
     hiddenForMs: hiddenSince !== null ? t - hiddenSince : 0,
+    buffs: buffStatus(),
+    templatesMissing: buffbar.missing(),
+    buffbarActive,
   };
 }
 
@@ -292,6 +350,8 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       source = "live";
       forceCalibrate = true;
       tracker.reset();
+      resetBuffs();
+      lastBuffRoi = null;
       if (health) health = new HealthMonitor(now());
       readLoop(reader);
       break;
@@ -351,6 +411,22 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     case "getDiag":
       post({ t: "diag", reqId: m.reqId, diag: diag() });
       break;
+    case "templates":
+      buffbar.setTemplates(m.list);
+      break;
+    case "listCells": {
+      const img = lastBuffRoi;
+      const cells = img
+        ? buffbar.scan(img, { left: 0, top: 0, right: img.width, bottom: img.height }).map((c) => ({
+            rgba: new Uint8ClampedArray(c.inner.data),
+            cls: c.cls,
+            best: c.best,
+            score: Math.round(c.score * 100) / 100,
+          }))
+        : [];
+      post({ t: "cells", reqId: m.reqId, cells }, cells.map((c) => c.rgba.buffer));
+      break;
+    }
     case "testAlert":
       alerts.raise({ key: "test", priority: 4, text: "테스트 알림입니다" });
       break;

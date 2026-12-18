@@ -1,7 +1,8 @@
 import type { Controller, UiState } from "./controller";
 import { useStore } from "./store";
 import type { StatusSnapshot } from "../worker/protocol";
-import { READY } from "./alertRows";
+import { READY, buffsOf, fmtRemain, remainText } from "./alertRows";
+import { CLASS_NAME } from "../detectors/buffbar/matcher";
 import { Icon } from "./icons";
 
 export const SESSION_TEXT = { idle: "정지", waiting: "대기 중", running: "감시 중" } as const;
@@ -40,7 +41,7 @@ export interface Hero {
   tone: "idle" | "ok" | "warn" | "p0" | "p1" | "p2" | "p3";
   label: string;
   /** 숫자(남은 초)면 아주 크게, 글자면 조금 작게 */
-  num?: number;
+  num?: string;
   unit?: string;
   word?: string;
   caption: string;
@@ -58,6 +59,13 @@ export function heroOf(st: Pick<UiState, "sessionOn" | "status">): Hero {
   }
   if (!st.sessionOn) return { tone: "idle", label: "알리미", word: "정지", caption: "메인 화면에서 사냥 시작을 누르세요" };
   if (st.status?.session !== "running") return { tone: "warn", label: "알리미", word: "대기 중", caption: "게임 화면을 확인하고 있습니다" };
+  // 경고가 없으면 가장 빨리 끝나는 초 단위 스킬·버프
+  const next = (st.status.buffs ?? []).filter((b) => b.precision === "second" && b.remainingSec > 0)[0];
+  if (next) {
+    const txt = fmtRemain(next);
+    const short = txt.endsWith("초");
+    return { tone: "ok", label: CLASS_NAME[next.cls], num: short ? txt.slice(0, -1) : txt, unit: short ? "초" : "", caption: "다음 알림" };
+  }
   return { tone: "ok", label: "알리미", word: "감시 중", caption: "알림이 생기면 여기에 크게 표시합니다" };
 }
 
@@ -80,6 +88,9 @@ export function StatusView({ c }: { c: Controller }) {
   const muted = !!s && s.mutedForMs > 0;
   const en = st.settings.enabled;
   const pending = (k: keyof typeof READY) => (READY[k] ? "—" : "준비 중");
+  const remain = (k: keyof typeof READY) => (READY[k] ? (buffsOf(k, s).length ? remainText(k, s) : "—") : "준비 중");
+  // 쿠폰·비약 칸: 둘 중 먼저 끝나는 것
+  const cp = [...(en.coupon ? buffsOf("coupon", s) : []), ...(en.potion ? buffsOf("potion", s) : [])].sort((a, b) => a.remainingSec - b.remainingSec)[0];
   return (
     <div class={`pip tone-${hero.tone}`} style={{ "--scale": String(st.settings.pipFontScale) }}>
       <div class="pip-top">
@@ -116,9 +127,11 @@ export function StatusView({ c }: { c: Controller }) {
       <div class="tiles">
         <Tile label="게임 화면" value={lay.text} tone={lay.cls} />
         {/* 남은 시간·상태가 있는 것만 칸으로 둔다. 사냥 멈춤·거짓말 탐지기는 생기면 가운데 큰 칸에 뜬다. */}
-        {en.janus && <Tile label="솔 야누스" value={pending("janus")} tone="muted" />}
-        {en.fountain && <Tile label="에르다 파운틴" value={pending("fountain")} tone="muted" />}
-        {(en.coupon || en.potion) && <Tile label="쿠폰·비약" value={pending("coupon")} tone="muted" />}
+        {en.janus && <Tile label="솔 야누스" value={remain("janus")} tone={buffsOf("janus", s).length ? "" : "muted"} />}
+        {en.fountain && <Tile label="에르다 파운틴" value={remain("fountain")} tone={buffsOf("fountain", s).length ? "" : "muted"} />}
+        {(en.coupon || en.potion) && (
+          <Tile label={cp ? CLASS_NAME[cp.cls].replace("재물 획득의 비약", "재획비").replace("경험치 ", "") : "쿠폰·비약"} value={cp ? fmtRemain(cp) : "—"} tone={cp ? "" : "muted"} />
+        )}
         {en.rune && <Tile label="룬" value={READY.rune ? (s?.minimap ?? "—") : pending("rune")} tone="muted" />}
       </div>
 
