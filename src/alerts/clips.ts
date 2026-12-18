@@ -8,7 +8,7 @@ export interface ClipSlot {
   id: string;
   /** 이 칸에 녹음할 문장 */
   text: string;
-  group: "기본" | "스킬" | "버프 묶음" | "다음 단계";
+  group: "기본" | "스킬" | "버프 묶음" | "사냥 감시" | "다음 단계";
   note?: string;
 }
 
@@ -24,7 +24,7 @@ export const CLIP_SLOTS: readonly ClipSlot[] = [
   { id: "name:WEALTH_POTION", text: "재물 획득의 비약", group: "버프 묶음" },
   { id: "name:SMALL_WEALTH_POTION", text: "소형 재물 획득의 비약", group: "버프 묶음" },
   { id: "buffs:end", text: "곧 종료됩니다", group: "버프 묶음", note: "버프 이름 조각 뒤에 이어서 틉니다" },
-  { id: "stop", text: "사냥이 멈췄습니다", group: "다음 단계", note: "M2에서 사용" },
+  { id: "stop", text: "사냥이 멈췄습니다", group: "사냥 감시" },
   { id: "rune", text: "룬이 생성되었습니다", group: "다음 단계", note: "M3에서 사용" },
   { id: "lie", text: "거짓말 탐지기! 거짓말 탐지기!", group: "다음 단계", note: "M4에서 사용" },
 ];

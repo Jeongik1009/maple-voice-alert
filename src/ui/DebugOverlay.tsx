@@ -17,7 +17,8 @@ const CELL_LABEL: Record<MatchClass, string> = {
  * 화면 공유 미리보기 + 디버그 오버레이(FR-11.3): 분석 중인 프레임 축소본(1초에 한 장)을 보여 주고,
  * boxes가 켜져 있으면 게임 영역·앵커·ROI를 그린다.
  * 버프창 칸: 분류한 아이콘은 색 상자 + 이름·판독 숫자, 모르는 아이콘(UNKNOWN)은 옅은 상자.
- * M2 이후에는 룬 후보·데미지 픽셀 레이어를 여기에 더한다.
+ * 사냥 멈춤(M2): 판정 영역(흰 점선), 빼는 영역, EXP 글자 줄, 새로 생긴 데미지 획 픽셀(빨간 점).
+ * M3 이후에는 룬 후보 레이어를 여기에 더한다.
  */
 export function DebugOverlay({ c, boxes }: { c: Controller; boxes: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -85,7 +86,15 @@ export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame, boxes = true) 
   if (f.rois) {
     box(f.rois.buffBar, "#fbbf24", "버프창 ROI", [4, 3]);
     box(f.rois.minimapSearch, "#60a5fa", "미니맵 탐색", [4, 3], "bottom");
-    box(f.rois.expText, "#e879f9", "EXP", [4, 3]);
+  }
+  if (f.hunt) {
+    box(f.hunt.area, "rgba(255,255,255,0.7)", "사냥 판정 영역", [2, 4], "bottom");
+    box(f.hunt.exp, "#e879f9", "EXP", [4, 3]);
+    ctx.save();
+    ctx.fillStyle = "#ff3b3b";
+    const p = f.hunt.points;
+    for (let i = 0; i < p.length; i += 2) ctx.fillRect(p[i] * k - 1, p[i + 1] * k - 1, 3, 3);
+    ctx.restore();
   }
   // 버프창 칸
   ctx.save();

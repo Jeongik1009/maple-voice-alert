@@ -7,7 +7,9 @@ import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../storage/settings";
 import { makeZip, type ZipEntry } from "../storage/zip";
-import type { CellSample, DebugCell, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
+import type { CellSample, DebugCell, DebugHunt, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
+import { loadDamageModel, saveDamageModel } from "../storage/damageModel";
+import type { DamageModel } from "../detectors/huntingStop/damage";
 import { loadAllTemplates, removeUserTemplate, resetUserTemplates, saveUserTemplate, toMsg, type TemplateEntry } from "../storage/templates";
 import type { BuffClass } from "../detectors/buffbar/matcher";
 import { createStore } from "./store";
@@ -21,6 +23,7 @@ export interface DebugFrame {
   layout: Layout | null;
   rois: Rois | null;
   cells: DebugCell[];
+  hunt: DebugHunt | null;
 }
 
 export interface UiState {
@@ -41,6 +44,8 @@ export interface UiState {
   picked: CellSample[] | null;
   /** 등록된 녹음 파일 */
   clips: ClipInfo[];
+  /** 데미지 스킨 보정값(null = 기본값) */
+  damageModel: DamageModel | null;
 }
 
 /** 앱 전체 동작. UI 컴포넌트는 이 객체의 메서드만 부른다. */
@@ -60,6 +65,7 @@ export class Controller {
     templates: [],
     picked: null,
     clips: [],
+    damageModel: loadDamageModel(localStorage),
   });
   private worker: Worker;
   private speaker: Speaker;
@@ -92,6 +98,7 @@ export class Controller {
     void this.refreshFrameCount();
     void this.reloadTemplates();
     void this.clipPlayer.load().then(() => this.store.set({ clips: this.clipPlayer.list() }));
+    this.post({ t: "damageModel", model: this.store.get().damageModel });
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []) {
@@ -115,6 +122,13 @@ export class Controller {
       case "cells":
         this.pending.get(m.reqId)?.(m);
         this.pending.delete(m.reqId);
+        break;
+      case "calibrated":
+        if (m.result.ok && m.result.model) {
+          saveDamageModel(localStorage, m.result.model);
+          this.store.set({ damageModel: m.result.model });
+        }
+        this.speaker.say(m.result.ok ? "보정이 끝났습니다" : "보정에 실패했습니다. 사냥 중에 다시 눌러 주세요");
         break;
       case "log":
         this.store.set({ log: [...this.store.get().log.slice(-19), `${new Date().toLocaleTimeString()} ${m.msg}`] });
@@ -230,6 +244,28 @@ export class Controller {
 
   unmute() {
     this.post({ t: "unmute" });
+  }
+
+  // ---------- 데미지 스킨 보정(FR-6.3) ----------
+  /** 정상 사냥 중에 누른다. durationMs는 테스트용. */
+  startCalibration(durationMs?: number) {
+    this.speaker.unlock();
+    if (!this.src) {
+      this.store.set({ message: "먼저 메이플 창을 공유하고 사냥하는 중에 눌러 주세요." });
+      return;
+    }
+    this.post({ t: "calibrate", on: true, durationMs });
+    this.speaker.say("보정을 시작합니다");
+  }
+
+  cancelCalibration() {
+    this.post({ t: "calibrate", on: false });
+  }
+
+  resetDamageModel() {
+    saveDamageModel(localStorage, null);
+    this.store.set({ damageModel: null });
+    this.post({ t: "damageModel", model: null });
   }
 
   testAlert() {
@@ -366,7 +402,7 @@ export class Controller {
     const { alertShots, ...diag } = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M1.1 (ui v0.4)",
+      app: "maple-voice-alert M2 (ui v0.5)",
       templates: this.store.get().templates.map((t) => ({ cls: t.cls, user: t.user })),
       buffs: this.store.get().status?.buffs ?? [],
       userAgent: navigator.userAgent,

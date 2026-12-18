@@ -139,6 +139,15 @@ export class HealthMonitor {
     this.latency = ms;
   }
 
+  /**
+   * 화면이 바뀌지 않은 시간(ms). 프레임이 안 와도 늘어난다. 어두운 화면이면 Infinity.
+   * 사냥 멈춤 판정이 "게임 화면이 멈췄습니다"(10초)보다 먼저 울리지 않게 하는 데 쓴다.
+   */
+  stillMs(now: number): number {
+    if (this.ended || this.darkSince !== null) return Infinity;
+    return now - this.lastChangeAt;
+  }
+
   check(now: number): HealthState {
     const issues: HealthIssue[] = [];
     if (this.ended) return { issues: ["shareEnded"], slow: false, lastFrameAt: this.lastFrameAt };

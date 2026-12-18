@@ -1,5 +1,5 @@
 import type { AlertKind, NumericKey, Settings } from "../storage/settings";
-import type { BuffStatus, StatusSnapshot } from "../worker/protocol";
+import type { BuffStatus, HuntStatus, StatusSnapshot } from "../worker/protocol";
 import { KIND_OF } from "../detectors/buffbar/buffAlerts";
 import { BUFF_CLASSES, CLASS_NAME, type BuffClass } from "../detectors/buffbar/matcher";
 
@@ -47,7 +47,7 @@ export const READY: Record<AlertKind, boolean> = {
   fountain: true,
   coupon: true,
   potion: true,
-  stop: false,
+  stop: true,
   rune: false,
   lie: false,
 };
@@ -86,6 +86,31 @@ const SHORT: Record<BuffClass, string> = {
   SMALL_WEALTH_POTION: "소형",
 };
 
+/**
+ * 사냥 멈춤 판정 상태 글(알림 표·상태창 공통).
+ * 무활동이 판정 시간의 2/3을 넘으면 미리 노란색으로 보여 준다.
+ */
+export function huntText(h: HuntStatus | null, thresholdSec: number): { text: string; tone: Tone; title?: string } {
+  if (!h) return { text: "감시 중", tone: "ok" };
+  const last =
+    h.lastActivity && h.sinceActivitySec !== null
+      ? `마지막 활동: ${h.lastActivity === "damage" ? "데미지" : "EXP"} ${Math.round(h.sinceActivitySec)}초 전`
+      : undefined;
+  switch (h.state) {
+    case "off":
+      return { text: "꺼짐", tone: "off" };
+    case "waiting":
+      return { text: "첫 활동 기다림", tone: "info", title: "사냥을 시작하면(또는 60초 뒤) 판정을 시작합니다" };
+    case "paused":
+      return { text: "잠시 멈춤", tone: "warn", title: "게임 화면 문제가 풀리면 다시 셉니다" };
+    case "stopped":
+      return { text: `멈춤 ${Math.floor(h.idleSec)}초`, tone: "bad", title: last };
+    case "armed":
+      if (h.idleSec >= (thresholdSec * 2) / 3) return { text: `무활동 ${Math.floor(h.idleSec)}초`, tone: "warn", title: last };
+      return { text: "활동 중", tone: "ok", title: last };
+  }
+}
+
 export function rowStatus(kind: AlertKind, s: Settings, sessionOn: boolean, status: StatusSnapshot | null): { text: string; tone: Tone; title?: string } {
   if (!s.enabled[kind]) return { text: "꺼짐", tone: "off" };
   if (!READY[kind]) return { text: "준비 중", tone: "info", title: "다음 업데이트에서 인식합니다" };
@@ -99,5 +124,6 @@ export function rowStatus(kind: AlertKind, s: Settings, sessionOn: boolean, stat
     return { text: status.buffbarActive ? "버프 없음" : "감시 중", tone: status.buffbarActive ? "" : "ok", title: hint };
   }
   if (!sessionOn) return { text: "대기", tone: "" };
+  if (kind === "stop") return huntText(status?.hunting ?? null, s.stopThresholdSec);
   return { text: "감시 중", tone: "ok" };
 }

@@ -14,8 +14,34 @@ import {
 import { KIND_OF } from "../detectors/buffbar/buffAlerts";
 import { BuffBarEngine } from "../detectors/buffbar/engine";
 import { DEFAULT_SETTINGS, type Settings } from "../storage/settings";
+import { playArea } from "../detectors/huntingStop/playArea";
+import {
+  DEFAULT_MODEL,
+  addNewStrokeColors,
+  newStrokeCount,
+  newStrokePoints,
+  strokeMask,
+  type DamageModel,
+  type StrokeMask,
+} from "../detectors/huntingStop/damage";
+import { expChanged, expRect, expSignature, type ExpSignature } from "../detectors/huntingStop/exp";
+import { HuntingStopMachine, type HuntEvent } from "../detectors/huntingStop/stopMachine";
+import { CALIBRATE_MS, DamageCalibrator } from "../detectors/huntingStop/calibrate";
 import { DetectorScheduler, IntervalStats } from "./DetectorScheduler";
-import type { BuffLogEntry, BuffStatus, DebugCell, DiagReport, FromWorker, SessionState, StatusSnapshot, ToWorker } from "./protocol";
+import type {
+  BuffLogEntry,
+  BuffStatus,
+  CalibStatus,
+  DebugCell,
+  DebugHunt,
+  DiagReport,
+  FromWorker,
+  HuntLogEntry,
+  HuntStatus,
+  SessionState,
+  StatusSnapshot,
+  ToWorker,
+} from "./protocol";
 
 /**
  * 분석 Worker. 프레임 수신, Detector 실행, 알림 대기열을 모두 여기서 돌린다.
@@ -170,6 +196,187 @@ scheduler.register("buffbar", 4, ({ f }) => {
   }
 });
 
+// 사냥 멈춤(FR-6): 4Hz. 판정 영역(게임 영역에서 위·아래 UI를 뺀 곳)과 EXP 줄을 한 번에 읽는다.
+const hunt = new HuntingStopMachine(realClock);
+let damageModel: DamageModel = DEFAULT_MODEL;
+let prevStroke: StrokeMask | null = null;
+let prevExp: ExpSignature | null = null;
+let lastDamage = 0;
+let huntDebug: DebugHunt | null = null;
+let calibrator: DamageCalibrator | null = null;
+let calibResult: CalibStatus["result"] = null;
+const huntLog: HuntLogEntry[] = [];
+const HUNT_LOG_MAX = 4000;
+/** 1초 요약 */
+let huntSec = { start: 0, dmg: 0, exp: false };
+/** 사냥 멈춤 판정 전에 화면이 이만큼 안 바뀌었으면 '화면 멈춤' 쪽으로 넘긴다 */
+const STILL_BLOCK_MS = 2000;
+let huntCanvas = new OffscreenCanvas(1, 1);
+let huntCtx = huntCanvas.getContext("2d", { willReadFrequently: true })!;
+
+function logHunt(e: Omit<HuntLogEntry, "wall" | "atMs">) {
+  huntLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
+  if (huntLog.length > HUNT_LOG_MAX) huntLog.shift();
+}
+
+const huntWanted = () => session !== "idle" && settings.enabled.stop;
+
+function resetHuntFrames() {
+  prevStroke = null;
+  prevExp = null;
+  huntDebug = null;
+}
+
+function eventText(e: HuntEvent) {
+  switch (e.type) {
+    case "armed":
+      return e.reason === "activity" ? "판정 시작(첫 활동)" : "판정 시작(60초 경과)";
+    case "stopped":
+      return `멈춤 ${e.idleSec}초`;
+    case "resumed":
+      return `다시 활동(${e.by === "damage" ? "데미지" : "EXP"}, ${e.after}초 만에)`;
+    case "paused":
+      return "판정 잠시 멈춤(화면 이상)";
+    case "unpaused":
+      return "판정 다시 시작";
+    case "gap":
+      return `판정이 ${(e.ms / 1000).toFixed(1)}초 끊김 → 처음부터 다시 셈`;
+  }
+}
+
+scheduler.register("hunting", 4, ({ f, t }) => {
+  const L = tracker.layout;
+  const rois = tracker.rois;
+  if (!L || !rois || layoutLost || (!huntWanted() && !calibrator && !debugOn)) {
+    resetHuntFrames();
+    return;
+  }
+  const pa = playArea(L, rois);
+  const er = expRect(L);
+  const band = {
+    left: Math.min(pa.area.left, er.left),
+    top: pa.area.top,
+    right: Math.max(pa.area.right, er.right),
+    bottom: Math.max(pa.area.bottom, er.bottom),
+  };
+  const w = band.right - band.left;
+  const h = band.bottom - band.top;
+  if (w < 100 || h < 100) return;
+  if (huntCanvas.width !== w || huntCanvas.height !== h) {
+    huntCanvas = new OffscreenCanvas(w, h);
+    huntCtx = huntCanvas.getContext("2d", { willReadFrequently: true })!;
+    resetHuntFrames();
+  }
+  huntCtx.drawImage(f, band.left, band.top, w, h, 0, 0, w, h);
+  const img = huntCtx.getImageData(0, 0, w, h);
+  const off = (r: { left: number; top: number; right: number; bottom: number }) => ({
+    left: r.left - band.left,
+    top: r.top - band.top,
+    right: r.right - band.left,
+    bottom: r.bottom - band.top,
+  });
+  const cur = strokeMask(img, off(pa.area), damageModel, pa.excludes.map(off));
+  const score = newStrokeCount(cur, prevStroke);
+  // 첫 판정(비교할 직전 프레임 없음)은 데미지로 치지 않는다
+  const damage = prevStroke !== null && score >= damageModel.threshold;
+  const sig = expSignature(img, er, { x: band.left, y: band.top });
+  const exp = expChanged(prevExp, sig);
+  if (calibrator) {
+    // 보정은 기본 모델(모든 색)로 센다
+    const base = damageModel === DEFAULT_MODEL ? cur : strokeMask(img, off(pa.area), DEFAULT_MODEL, pa.excludes.map(off));
+    if (calibPrev) {
+      calibrator.add(newStrokeCount(base, calibPrev));
+      addNewStrokeColors(img, base, calibPrev, calibrator.hist);
+    }
+    calibPrev = base;
+    if (calibrator.done(t)) finishCalibration();
+  }
+  if (debugOn) {
+    const pts = newStrokePoints(cur, prevStroke, 600);
+    for (let i = 0; i < pts.length; i += 2) {
+      pts[i] += band.left;
+      pts[i + 1] += band.top;
+    }
+    huntDebug = { area: pa.area, excludes: pa.excludes, exp: er, points: pts };
+  }
+  prevStroke = cur;
+  prevExp = sig;
+  lastDamage = score;
+
+  if (!huntWanted()) return;
+  const still = health ? health.stillMs(t) >= STILL_BLOCK_MS : false;
+  const res = hunt.update({ damage, exp, blocked: session !== "running" || still }, settings.stopThresholdSec);
+  for (const e of res.events) logHunt({ type: "event", state: res.snap.state, text: eventText(e) });
+  if (res.alert === "raise") {
+    alerts.raise({ key: "stop", priority: P2, text: STOP_TEXT, repeatSec: settings.stopRepeatSec, clips: ["stop"] });
+    logHunt({ type: "alert", state: "stopped", idle: Math.round(res.snap.idleSec * 10) / 10, text: STOP_TEXT });
+    shootHunt(w, h, STOP_TEXT);
+  } else if (res.alert === "clear") alerts.clear("stop");
+  // 1초 요약
+  if (t - huntSec.start >= 1000) {
+    if (huntSec.start > 0)
+      logHunt({ type: "sec", state: res.snap.state, dmg: huntSec.dmg, exp: huntSec.exp, idle: Math.round(res.snap.idleSec * 10) / 10 });
+    huntSec = { start: t, dmg: 0, exp: false };
+  }
+  huntSec.dmg = Math.max(huntSec.dmg, score);
+  huntSec.exp ||= exp;
+});
+let calibPrev: StrokeMask | null = null;
+const STOP_TEXT = "사냥이 멈췄습니다";
+const P2: Priority = 2;
+
+/** 멈춤 알림 순간의 판정 영역(절반 크기)을 진단 리포트에 남긴다 */
+function shootHunt(w: number, h: number, text: string) {
+  const c = new OffscreenCanvas(Math.round(w / 2), Math.round(h / 2));
+  c.getContext("2d")!.drawImage(huntCanvas, 0, 0, c.width, c.height);
+  const wall = Date.now();
+  c.convertToBlob({ type: "image/png" }).then((png) => {
+    alertShots.push({ wall, text, png });
+    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+  });
+}
+
+function startCalibration(durationMs = CALIBRATE_MS) {
+  calibrator = new DamageCalibrator(now(), durationMs);
+  calibPrev = null;
+  calibResult = null;
+  logHunt({ type: "calib", text: "보정 시작" });
+}
+
+function finishCalibration() {
+  if (!calibrator) return;
+  const r = calibrator.finish(Date.now());
+  calibrator = null;
+  calibPrev = null;
+  calibResult = { ...r, at: Date.now() };
+  logHunt({ type: "calib", text: `${r.message} (판정 ${r.samples}회, 기준 ${r.model?.threshold ?? "-"})` });
+  if (r.ok && r.model) {
+    damageModel = r.model;
+    resetHuntFrames();
+  }
+  post({ t: "calibrated", result: r });
+}
+
+function huntStatus(t: number): HuntStatus | null {
+  if (!huntWanted() || hunt.current === "off") return null;
+  const s = hunt.snapshot(t);
+  return {
+    state: s.state,
+    active: session === "running" && s.state !== "paused",
+    idleSec: Math.round(s.idleSec * 10) / 10,
+    sinceActivitySec: s.sinceActivitySec === null ? null : Math.round(s.sinceActivitySec * 10) / 10,
+    lastActivity: s.lastActivity,
+    damage: lastDamage,
+    threshold: damageModel.threshold,
+    longestGapSec: Math.round(s.longestGapSec * 10) / 10,
+    calibrated: damageModel.calibratedAt !== undefined,
+  };
+}
+
+function calibStatus(t: number): CalibStatus {
+  return { running: !!calibrator, progress: calibrator ? Math.round(calibrator.progress(t) * 100) / 100 : 0, result: calibResult };
+}
+
 // ---------- 프레임 처리 ----------
 function onFrame(f: FrameLike) {
   const t = now();
@@ -195,7 +402,7 @@ function onFrame(f: FrameLike) {
       const dw = Math.min(w, 960);
       createImageBitmap(f, { resizeWidth: dw, resizeHeight: Math.round((h * dw) / w) }).then((bmp) =>
         post(
-          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois, cells: buffCells },
+          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois, cells: buffCells, hunt: huntDebug },
           [bmp],
         ),
       );
@@ -239,6 +446,7 @@ function sourceEnded() {
   reader = null;
   // 프레임이 없으면 버프 남은 시간도 알 수 없다(멈춘 예측값을 보여 주지 않음)
   resetBuffs();
+  resetHuntFrames();
   lastBuffRoi = null;
   source = "ended";
   curFrame = null;
@@ -270,10 +478,16 @@ function startSession() {
   if (source === "ended" || source === "none") health.onTrackEnded();
   lastHealthIssues = [];
   session = "waiting";
+  if (settings.enabled.stop) hunt.start();
+  resetHuntFrames();
+  huntSec = { start: 0, dmg: 0, exp: false };
+  logHunt({ type: "session", text: "start" });
 }
 
 function stopSession() {
   logBuff({ type: "session", text: "stop" });
+  logHunt({ type: "session", text: "stop" });
+  hunt.stop();
   alerts.clearAll();
   health = null;
   session = "idle";
@@ -347,6 +561,8 @@ function snapshot(t: number): StatusSnapshot {
     buffs: buffStatus(),
     templatesMissing: buffbar.missing(),
     buffbarActive,
+    hunting: huntStatus(t),
+    calib: calibStatus(t),
   };
 }
 
@@ -367,6 +583,8 @@ function diag(): DiagReport {
     healthLog,
     buffLog,
     alertShots,
+    huntLog,
+    damageModel,
   };
 }
 
@@ -399,9 +617,16 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       if (m.on) startSession();
       else stopSession();
       break;
-    case "settings":
+    case "settings": {
+      const wasOn = settings.enabled.stop;
       settings = m.settings;
+      // 세션 중에 사냥 멈춤을 켜거나 끄면 바로 반영한다
+      if (session !== "idle" && wasOn !== settings.enabled.stop) {
+        if (settings.enabled.stop) hunt.start();
+        else if (hunt.stop() === "clear") alerts.clear("stop");
+      }
       break;
+    }
     case "ack":
       alerts.ack();
       break;
@@ -459,6 +684,19 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       post({ t: "cells", reqId: m.reqId, cells }, cells.map((c) => c.rgba.buffer));
       break;
     }
+    case "damageModel":
+      damageModel = m.model ?? DEFAULT_MODEL;
+      resetHuntFrames();
+      logHunt({ type: "calib", text: m.model ? `보정값 적용(기준 ${m.model.threshold})` : "기본값 사용" });
+      break;
+    case "calibrate":
+      if (m.on) startCalibration(m.durationMs);
+      else if (calibrator) {
+        calibrator = null;
+        calibPrev = null;
+        logHunt({ type: "calib", text: "보정 취소" });
+      }
+      break;
     case "testAlert":
       alerts.raise({ key: "test", priority: 4, text: "테스트 알림입니다" });
       break;

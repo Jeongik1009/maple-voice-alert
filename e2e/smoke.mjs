@@ -79,6 +79,8 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(APP_URL ?? `http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`);
+  // 앞쪽 점검(M0·M1)은 정지 화면을 오래 틀기 때문에 사냥 멈춤 알림을 꺼 두고, 뒤에서(M2) 따로 점검한다.
+  await page.evaluate(() => window.__mva.updateSettings({ enabled: { ...window.__mva.store.get().settings.enabled, stop: false } }));
   await page.screenshot({ path: resolve(out, "page_initial.png"), fullPage: true });
   await page.getByText("점검·진단", { exact: true }).click();
   await page.getByTestId("debug").check();
@@ -263,6 +265,110 @@ try {
     check("견본 지우기 → 기본 견본만 남음", !row.includes("내 견본") && row.includes("기본"), row);
   }
   await page.evaluate(() => window.__mva.updateSettings({ janusLeadSec: 10, couponLeadSec: 30 }));
+
+  // M2) 사냥 멈춤: 03과 "데미지가 8px 떠오른 03"을 1초씩 번갈아 틀면 활동, 02만 틀면 9초 뒤 멈춤 알림.
+  {
+    const { createCanvas, loadImage } = createRequire(import.meta.url)("@napi-rs/canvas");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const im = await loadImage(readFileSync(resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png")));
+    const cv = createCanvas(im.width, im.height);
+    const g = cv.getContext("2d");
+    g.drawImage(im, 0, 0);
+    // 데미지 숫자가 몰린 띠(y 0~420)만 8px 위로 민다
+    g.drawImage(im, 0, 8, im.width, 412, 0, 0, im.width, 412);
+    writeFileSync(resolve(out, "03_float.png"), cv.toBuffer("image/png"));
+  }
+  const hunting = () => page.evaluate(() => window.__mva.store.get().status?.hunting);
+  await page.evaluate(() => {
+    const s = window.__mva.store.get().settings;
+    window.__mva.updateSettings({ enabled: { ...s.enabled, stop: true }, stopThresholdSec: 9, stopRepeatSec: 5 });
+    window.__mva.stopSession();
+  });
+  await page.locator("details#clips > summary").click();
+  await page.getByTestId("clip-file-stop").setInputFiles(resolve(out, "janus.wav"));
+  await page.locator("details.inner input.small").fill("1");
+  await page.locator("details.inner input.small").dispatchEvent("change");
+  const huntPair = [resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png"), resolve(out, "03_float.png")];
+  await page.getByTestId("replay-files").setInputFiles(huntPair);
+  await page.waitForFunction(() => window.__mva.store.get().source?.label?.includes("03_float"), null, { timeout: 10000 });
+  await page.getByTestId("start").click();
+  await page.waitForFunction(() => window.__mva.store.get().status?.hunting?.state === "armed", null, { timeout: 10000 }).catch(() => {});
+  await page.waitForTimeout(2500);
+  {
+    const h = await hunting();
+    const tile = await pip.locator(".tile", { hasText: "사냥" }).locator(".tile-value").textContent().catch(() => "");
+    check("사냥 중(데미지가 떠오르는 화면) → '활동 중', 데미지로 판정", h?.state === "armed" && h.lastActivity === "damage" && tile === "활동 중", `${JSON.stringify(h)} / 상태창 ${tile}`);
+  }
+  // 보정(테스트용 10초. 1초마다 화면이 바뀌므로 데미지가 보이는 판정은 약 10번)
+  await page.evaluate(() => window.__mva.startCalibration(10000));
+  await page.waitForFunction(() => window.__mva.store.get().status?.calib?.result, null, { timeout: 15000 }).catch(() => {});
+  await page.locator("details#calib > summary").click();
+  await page.waitForTimeout(300);
+  {
+    const res = await page.evaluate(() => window.__mva.store.get().status?.calib?.result);
+    const saved = await page.evaluate(() => window.__mva.store.get().damageModel);
+    const txt = await page.getByTestId("calib-state").textContent();
+    check("데미지 스킨 보정 → 완료, 기준값 저장", !!res?.ok && !!saved && saved.threshold >= 500 && txt.includes("보정 완료"), `${txt} / 기준 ${saved?.threshold}`);
+    await page.locator("details#calib").screenshot({ path: resolve(out, "calib.png") });
+  }
+  // 락: 02만 튼다(정지 화면이지만 밝기를 흔들어 '화면 멈춤'은 아님)
+  await page.evaluate(() => {
+    window.__spoken.length = 0;
+    window.__played.length = 0;
+  });
+  await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/fullscreen/02_lock_monsters_no_damage_1367x763.png")]);
+  await page.waitForFunction(() => window.__mva.store.get().source?.label?.startsWith("02_lock"), null, { timeout: 10000 });
+  const lockAt = await page.evaluate(() => performance.now());
+  await page.waitForFunction(() => window.__played.length > 0, null, { timeout: 15000 }).catch(() => {});
+  {
+    const p = await page.evaluate(() => window.__played.map((x) => x.at));
+    const dt = p.length ? (p[0] - lockAt) / 1000 : -1;
+    const said = await spoken();
+    // 재생 교체가 비동기라 마지막 활동 시각은 조금 앞설 수 있다. 정확한 무활동 시간은 아래 진단 기록으로 본다.
+    check("락(데미지 없음) → 약 9초 뒤 '사냥이 멈췄습니다'(녹음 파일로)", dt >= 7.5 && dt <= 10.5 && !said.includes("사냥이 멈췄습니다"), `교체 후 ${dt.toFixed(1)}초, 기계 음성 ${JSON.stringify(said)}`);
+  }
+  await page.waitForTimeout(700);
+  check("상태창 가운데에 '사냥이 멈췄습니다'", (await pip.locator(".pip.tone-p2 .hero-word").textContent().catch(() => "")) === "사냥이 멈췄습니다");
+  await pip.screenshot({ path: resolve(out, "pip_stop.png") });
+  await page.waitForTimeout(5500);
+  check("멈춤이 이어지면 5초마다 반복", (await page.evaluate(() => window.__played.length)) >= 2, `${await page.evaluate(() => window.__played.length)}번`);
+  // 다시 사냥 → 경고가 사라진다
+  await page.getByTestId("replay-files").setInputFiles(huntPair);
+  await page.waitForFunction(() => !window.__mva.store.get().status?.alerts.some((a) => a.key === "stop"), null, { timeout: 8000 }).catch(() => {});
+  check("다시 사냥하면 멈춤 경고 해제", !(await page.evaluate(() => window.__mva.store.get().status?.alerts.some((a) => a.key === "stop"))), JSON.stringify((await hunting())?.state));
+  // 화면 멈춤(재생 멈춤) → 사냥 멈춤이 아니라 화면 멈춤 경고만, 다시 재생해도 바로 울리지 않는다
+  await page.evaluate(() => {
+    window.__spoken.length = 0;
+    window.__played.length = 0;
+  });
+  await page.getByText("재생 멈춤(화면 멈춤 흉내)").click();
+  await page.waitForFunction(() => window.__spoken.some((s) => s.text === "게임 화면이 멈췄습니다"), null, { timeout: 12000 }).catch(() => {});
+  await page.waitForTimeout(1000);
+  await page.getByText("재생 계속").click();
+  await page.waitForTimeout(3000);
+  {
+    const said = await spoken();
+    const played = await page.evaluate(() => window.__played.length);
+    check("화면 멈춤 → '게임 화면이 멈췄습니다'만, 사냥 멈춤은 울리지 않음(재개 직후 포함)", said.includes("게임 화면이 멈췄습니다") && played === 0 && !said.includes("사냥이 멈췄습니다"), `${JSON.stringify(said)} / 녹음 ${played}`);
+  }
+  {
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "진단 리포트 받기" }).click()]);
+    const zipPath = resolve(out, "diag_m2.zip");
+    await dl.saveAs(zipPath);
+    const { execFileSync } = await import("node:child_process");
+    const rep = JSON.parse(execFileSync("unzip", ["-p", zipPath, "report.json"]).toString());
+    const hl = rep.worker.huntLog;
+    const types = new Set(hl.map((e) => e.type));
+    check(
+      "진단 리포트에 사냥 기록(1초 요약·상태 바뀜·멈춤 알림·보정)과 멈춤 순간 그림",
+      ["sec", "event", "alert", "calib"].every((t) => types.has(t)) && rep.alertShots.some((a) => a.text === "사냥이 멈췄습니다") && rep.worker.damageModel.threshold >= 500,
+      `${[...types].join(",")} / 그림 ${rep.alertShots.map((a) => a.text).join(",")}`,
+    );
+    const idles = hl.filter((e) => e.type === "alert").map((e) => e.idle);
+    check("멈춤 알림 순간 무활동 시간이 9~10초(설정 9초)", idles.length >= 1 && idles.every((x) => x >= 9 && x <= 10), JSON.stringify(idles));
+  }
+  await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_hunt.png") });
+  await page.evaluate(() => window.__mva.resetDamageModel());
 
   // 4) 탭 숨김 중 Worker 주기: 다른 탭을 앞으로 가져와 20초 측정
   await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png")]);

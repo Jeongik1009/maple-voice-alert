@@ -348,7 +348,68 @@ function AlertsPanel({ c }: { c: Controller }) {
         rows={WATCH_ROWS}
         remain={false}
       />
+      <DamageCalibration c={c} />
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- 데미지 스킨 보정(FR-6.3)
+
+function DamageCalibration({ c }: { c: Controller }) {
+  const st = useStore(c.store);
+  const cal = st.status?.calib;
+  const model = st.damageModel;
+  const h = st.status?.hunting;
+  const res = cal?.result;
+  return (
+    <details class="block registry calib" id="calib">
+      <summary class="block-head">
+        <h3>데미지 스킨 보정</h3>
+        {cal?.running ? (
+          <span class="badge">보정 중</span>
+        ) : model ? (
+          <span class="badge">보정함</span>
+        ) : (
+          <span class="badge">기본값</span>
+        )}
+        <Tip text="사냥 멈춤은 내 데미지 숫자와 EXP 변화로 판단합니다. 보정하면 내 데미지 스킨 색에 맞춰 더 정확해집니다. 하지 않아도 기본값으로 동작합니다." />
+      </summary>
+      <div class="registry-body">
+        <p class="hint">
+          <b>사냥이 잘 되는 중에</b> 누르세요. 30초 동안 화면의 데미지 숫자를 모아 내 데미지 스킨에 맞춥니다. 끝나면 음성으로 알려 줍니다.
+        </p>
+        {cal?.running ? (
+          <div class="calib-run">
+            <div class="meter" role="progressbar" aria-label="보정 진행" aria-valuenow={Math.round(cal.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+              <span style={{ width: `${Math.round(cal.progress * 100)}%` }} />
+            </div>
+            <span class="mono" data-testid="calib-progress">
+              {Math.round(cal.progress * 100)}%
+            </span>
+            <button class="ghost" onClick={() => c.cancelCalibration()}>
+              취소
+            </button>
+          </div>
+        ) : (
+          <div class="calib-run">
+            <button class="primary" data-testid="calib-start" onClick={() => c.startCalibration()}>
+              보정 시작
+            </button>
+            <button disabled={!model} onClick={() => c.resetDamageModel()}>
+              기본값으로 되돌리기
+            </button>
+          </div>
+        )}
+        <p class="calib-state" data-testid="calib-state">
+          {res ? <span class={`chip ${res.ok ? "ok" : "warn"}`}>{res.ok ? "완료" : "실패"}</span> : null} {res ? res.message : model ? `보정함 · ${new Date(model.calibratedAt ?? 0).toLocaleString()}` : "보정 안 함(기본값)"}
+        </p>
+        {h && (
+          <p class="hint mono">
+            최근 데미지 {h.damage} / 기준 {h.threshold} · 정상 사냥 중 가장 긴 공백 {h.longestGapSec.toFixed(1)}초
+          </p>
+        )}
+      </div>
+    </details>
   );
 }
 

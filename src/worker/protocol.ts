@@ -5,6 +5,9 @@ import type { Rois } from "../capture/layout/roi";
 import type { HealthIssue } from "../detectors/health/HealthMonitor";
 import type { BuffClass, MatchClass } from "../detectors/buffbar/matcher";
 import type { Settings } from "../storage/settings";
+import type { DamageModel } from "../detectors/huntingStop/damage";
+import type { CalibrationResult } from "../detectors/huntingStop/calibrate";
+import type { HuntState } from "../detectors/huntingStop/stopMachine";
 import type { DetectorStats } from "./DetectorScheduler";
 
 /** 메인 → Worker */
@@ -28,7 +31,56 @@ export type ToWorker =
   /** 버프 아이콘 견본(기본 + 사용자). 칸 안쪽 30×30 RGBA */
   | { t: "templates"; list: TemplateMsg[] }
   /** 등록 화면: 지금 버프창의 칸을 모두 돌려 달라 */
-  | { t: "listCells"; reqId: number };
+  | { t: "listCells"; reqId: number }
+  /** 데미지 스킨 보정값(null = 기본값) */
+  | { t: "damageModel"; model: DamageModel | null }
+  /** 데미지 스킨 보정 시작/취소. durationMs는 테스트용 */
+  | { t: "calibrate"; on: boolean; durationMs?: number };
+
+/** 사냥 멈춤 판정 상태(FR-6) */
+export interface HuntStatus {
+  state: HuntState;
+  /** 판정을 하고 있는지(게임 영역을 찾고 화면이 정상) */
+  active: boolean;
+  /** 마지막 활동 뒤 무활동 초(armed·stopped) */
+  idleSec: number;
+  sinceActivitySec: number | null;
+  lastActivity: "damage" | "exp" | null;
+  /** 최근 판정의 새 데미지 획 픽셀 수와 기준값 */
+  damage: number;
+  threshold: number;
+  longestGapSec: number;
+  calibrated: boolean;
+}
+
+export interface CalibStatus {
+  running: boolean;
+  progress: number;
+  result: (CalibrationResult & { at: number }) | null;
+}
+
+export interface HuntLogEntry {
+  wall: number;
+  atMs: number;
+  /** sec: 1초 요약, event: 상태 바뀜, alert: 멈춤 알림, calib: 보정, session: 세션 시작·정지 */
+  type: "sec" | "event" | "alert" | "calib" | "session";
+  state?: HuntState;
+  /** sec: 그 1초 동안 데미지 점수 최대값 */
+  dmg?: number;
+  /** sec: 그 1초 동안 EXP가 바뀌었는지 */
+  exp?: boolean;
+  idle?: number;
+  text?: string;
+}
+
+/** 디버그 오버레이용 사냥 판정 영역(프레임 좌표) */
+export interface DebugHunt {
+  area: Rect;
+  excludes: Rect[];
+  exp: Rect;
+  /** 새로 생긴 데미지 획 픽셀 일부 [x0,y0,x1,y1,...] */
+  points: number[];
+}
 
 export interface TemplateMsg {
   cls: BuffClass;
@@ -94,6 +146,9 @@ export interface StatusSnapshot {
   templatesMissing: BuffClass[];
   /** 버프창 판정을 한 번이라도 했는지(게임 영역을 찾았는지) */
   buffbarActive: boolean;
+  /** 사냥 멈춤 판정(세션 중이고 켜져 있을 때) */
+  hunting: HuntStatus | null;
+  calib: CalibStatus;
 }
 
 export interface DiagReport {
@@ -113,6 +168,9 @@ export interface DiagReport {
   buffLog: BuffLogEntry[];
   /** 알림을 올린 순간의 버프창 그림(최근 몇 장) */
   alertShots: { wall: number; text: string; png: Blob }[];
+  /** 사냥 멈춤 판정 기록(1초 요약·상태 바뀜·알림). 30분 오탐 확인용 */
+  huntLog: HuntLogEntry[];
+  damageModel: DamageModel;
 }
 
 export interface BuffLogEntry {
@@ -130,8 +188,10 @@ export interface BuffLogEntry {
 export type FromWorker =
   | { t: "speech"; cmd: SpeechCommand }
   | { t: "status"; s: StatusSnapshot }
-  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null; cells: DebugCell[] }
+  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null; cells: DebugCell[]; hunt: DebugHunt | null }
   | { t: "cells"; reqId: number; cells: CellSample[] }
   | { t: "frame"; reqId: number; reason: string; blob: Blob | null; w: number; h: number }
   | { t: "diag"; reqId: number; diag: DiagReport }
+  /** 데미지 스킨 보정 끝(성공이면 model을 저장해 둔다) */
+  | { t: "calibrated"; result: CalibrationResult }
   | { t: "log"; msg: string };

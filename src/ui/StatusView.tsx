@@ -1,7 +1,7 @@
 import type { Controller, UiState } from "./controller";
 import { useStore } from "./store";
 import type { StatusSnapshot } from "../worker/protocol";
-import { READY, buffsOf, fmtRemain, remainText } from "./alertRows";
+import { READY, buffsOf, fmtRemain, huntText, remainText } from "./alertRows";
 import { CLASS_NAME } from "../detectors/buffbar/matcher";
 import { Icon } from "./icons";
 
@@ -89,6 +89,7 @@ export function StatusView({ c }: { c: Controller }) {
   const en = st.settings.enabled;
   const pending = (k: keyof typeof READY) => (READY[k] ? "—" : "준비 중");
   const remain = (k: keyof typeof READY) => (READY[k] ? (buffsOf(k, s).length ? remainText(k, s) : "—") : "준비 중");
+  const hunt = st.sessionOn ? huntText(s?.hunting ?? null, st.settings.stopThresholdSec) : { text: "대기", tone: "" as const };
   // 쿠폰·비약 칸: 둘 중 먼저 끝나는 것
   const cp = [...(en.coupon ? buffsOf("coupon", s) : []), ...(en.potion ? buffsOf("potion", s) : [])].sort((a, b) => a.remainingSec - b.remainingSec)[0];
   return (
@@ -126,12 +127,13 @@ export function StatusView({ c }: { c: Controller }) {
 
       <div class="tiles">
         <Tile label="게임 화면" value={lay.text} tone={lay.cls} />
-        {/* 남은 시간·상태가 있는 것만 칸으로 둔다. 사냥 멈춤·거짓말 탐지기는 생기면 가운데 큰 칸에 뜬다. */}
+        {/* 남은 시간·상태가 있는 것만 칸으로 둔다. 사냥 멈춤·거짓말 탐지기 경고는 생기면 가운데 큰 칸에 뜬다. */}
         {en.janus && <Tile label="솔 야누스" value={remain("janus")} tone={buffsOf("janus", s).length ? "" : "muted"} />}
         {en.fountain && <Tile label="에르다 파운틴" value={remain("fountain")} tone={buffsOf("fountain", s).length ? "" : "muted"} />}
         {(en.coupon || en.potion) && (
           <Tile label={cp ? CLASS_NAME[cp.cls].replace("재물 획득의 비약", "재획비").replace("경험치 ", "") : "쿠폰·비약"} value={cp ? fmtRemain(cp) : "—"} tone={cp ? "" : "muted"} />
         )}
+        {en.stop && <Tile label="사냥" value={hunt.text} tone={hunt.tone === "ok" ? "" : hunt.tone === "bad" || hunt.tone === "warn" ? hunt.tone : "muted"} />}
         {en.rune && <Tile label="룬" value={READY.rune ? (s?.minimap ?? "—") : pending("rune")} tone="muted" />}
       </div>
 
@@ -162,6 +164,7 @@ export function StatusView({ c }: { c: Controller }) {
           분석 {s.tick.avgMs}ms · {s.fps}fps · 지연 {s.latencyMs}ms
           {s.slow ? " · 처리 지연" : ""}
           {s.hidden ? ` · 탭 숨김 ${fmtMs(s.hiddenForMs)}` : ""}
+          {s.hunting ? ` · 최장 공백 ${s.hunting.longestGapSec.toFixed(1)}초` : ""}
         </div>
       )}
     </div>
