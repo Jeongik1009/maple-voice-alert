@@ -16,7 +16,7 @@ interface LineStat {
   blackFrac: number;
 }
 
-function lineStat(img: Img, horizontal: boolean, idx: number, from: number, to: number, step: number): LineStat {
+export function lineStat(img: Img, horizontal: boolean, idx: number, from: number, to: number, step: number): LineStat {
   const d = img.data;
   const touched: number[] = [];
   let n = 0;

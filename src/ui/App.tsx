@@ -201,6 +201,18 @@ function SessionBar({ c, onPip }: { c: Controller; onPip: () => void }) {
         </div>
       </div>
 
+      {st.updateAvailable && (
+        <div class="banners">
+          <div class="banner update" role="status" data-testid="update-banner">
+            <Icon name="alert" size={16} />
+            <span>새 버전이 나왔습니다. {st.sessionOn ? "사냥을 정지한 뒤 " : ""}새로고침하면 적용됩니다.</span>
+            <button class="primary" onClick={() => location.reload()}>
+              새로고침
+            </button>
+          </div>
+        </div>
+      )}
+
       {alerts.length > 0 && (
         <div class="banners">
           {alerts.map((a) => (

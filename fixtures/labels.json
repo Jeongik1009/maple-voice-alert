@@ -84,6 +84,13 @@
       "rune": false,
       "lie_detector": false,
       "hunting": "unknown"
+    },
+    "06_real_window_1024x768_1026x800.png": {
+      "note": "사용자 PC Edge 창 공유 원본 프레임(1024×768 창모드, 진단 리포트). 미니맵 창이 화면 모서리에서 약 10px 떨어져 있어 미니맵 기준 계산이 10px 틀렸던 회귀 확인용. 아래 퀵슬롯이 HP/MP 바 오른쪽을 덮음.",
+      "game_rect": { "left": 1, "top": 31, "right": 1025, "bottom": 799, "verified": true, "_how": "창 테두리 픽셀 측정: 0열·마지막 열·799행이 테두리, 1~30행이 제목 표시줄" },
+      "hunting": "unknown",
+      "lie_detector": false,
+      "rune": false
     }
   },
   "minimap": {

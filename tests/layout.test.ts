@@ -7,13 +7,14 @@ import { calibrate } from "../src/capture/layout/calibrate";
 import { computeRois } from "../src/capture/layout/roi";
 import { LayoutTracker } from "../src/capture/layout/LayoutTracker";
 
-let f: Record<"f01" | "f02" | "f03" | "f04", Img>;
+let f: Record<"f01" | "f02" | "f03" | "f04" | "f06", Img>;
 beforeAll(async () => {
   f = {
     f01: await loadFixture(FULLSCREEN.f01),
     f02: await loadFixture(FULLSCREEN.f02),
     f03: await loadFixture(FULLSCREEN.f03),
     f04: await loadFixture(FULLSCREEN.f04),
+    f06: await loadFixture(FULLSCREEN.f06),
   };
 });
 
@@ -58,6 +59,29 @@ describe("calibrate: 게임 영역", () => {
     expect(L).not.toBeNull();
     expect(L.game).toEqual({ left: 1, top: 31, right: 1367, bottom: 799 });
     expect(L.content.top).toBeGreaterThanOrEqual(29);
+  });
+
+  it("1024×768 창 공유(06): 미니맵 창이 모서리에서 떨어져 있어도 창 테두리로 정확한 영역", () => {
+    const L = calibrate(f.f06)!;
+    expect(L).not.toBeNull();
+    expect(L.game).toEqual({ left: 1, top: 31, right: 1025, bottom: 799 });
+    // 미니맵 테두리는 평소(+7, +68)보다 10px씩 안쪽
+    expect(L.anchors.minimap.left! - L.game.left).toBe(17);
+    expect(L.anchors.minimap.top - L.game.top).toBe(78);
+  });
+
+  it("1280×720 창 공유 흉내(04를 1280 폭으로 자름): HP 바가 가운데에서 벗어나도 오른쪽 끝이 정확", () => {
+    // 04의 왼쪽 테두리 + 게임 x 1~1280 + 오른쪽 테두리 1열, 제목 표시줄 포함 전체 높이
+    const src = f.f04;
+    const W = 1282;
+    const d = new Uint8ClampedArray(W * src.height * 4);
+    for (let y = 0; y < src.height; y++) {
+      d.set(src.data.subarray(y * src.width * 4, (y * src.width + 1281) * 4), y * W * 4);
+      d.set(src.data.subarray((y * src.width + 1367) * 4, (y * src.width + 1368) * 4), (y * W + 1281) * 4);
+    }
+    const L = calibrate({ data: d, width: W, height: src.height })!;
+    expect(L).not.toBeNull();
+    expect(L.game).toEqual({ left: 1, top: 31, right: 1281, bottom: 799 });
   });
 
   it("02(손으로 자른 원본 크기)에서 약 1366×768 영역을 얻는다", () => {

@@ -9,6 +9,7 @@ import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../
 import { makeZip, type ZipEntry } from "../storage/zip";
 import type { CellSample, DebugCell, DebugHunt, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
 import { loadDamageModel, saveDamageModel } from "../storage/damageModel";
+import { moduleScripts } from "./update";
 import type { DamageModel } from "../detectors/huntingStop/damage";
 import { loadAllTemplates, removeUserTemplate, resetUserTemplates, saveUserTemplate, toMsg, type TemplateEntry } from "../storage/templates";
 import type { BuffClass } from "../detectors/buffbar/matcher";
@@ -46,6 +47,8 @@ export interface UiState {
   clips: ClipInfo[];
   /** 데미지 스킨 보정값(null = 기본값) */
   damageModel: DamageModel | null;
+  /** 배포된 새 버전이 있음(탭을 오래 열어 두면 옛 버전으로 계속 돌기 때문) */
+  updateAvailable: boolean;
 }
 
 /** 앱 전체 동작. UI 컴포넌트는 이 객체의 메서드만 부른다. */
@@ -66,6 +69,7 @@ export class Controller {
     picked: null,
     clips: [],
     damageModel: loadDamageModel(localStorage),
+    updateAvailable: false,
   });
   private worker: Worker;
   private speaker: Speaker;
@@ -99,6 +103,28 @@ export class Controller {
     void this.reloadTemplates();
     void this.clipPlayer.load().then(() => this.store.set({ clips: this.clipPlayer.list() }));
     this.post({ t: "damageModel", model: this.store.get().damageModel });
+    setInterval(() => void this.checkUpdate(), UPDATE_CHECK_MS);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) void this.checkUpdate();
+    });
+  }
+
+  /**
+   * 새 버전 확인: 지금 페이지의 스크립트 파일 이름(빌드마다 바뀜)과 서버의 index.html 속 이름을 비교한다.
+   * 자동으로 새로고침하지는 않는다(화면 공유가 끊기므로). 개발 서버에서는 하지 않는다.
+   */
+  async checkUpdate() {
+    if (this.store.get().updateAvailable) return;
+    const cur = moduleScripts(document.documentElement.outerHTML);
+    if (!cur.includes("/assets/")) return;
+    try {
+      const res = await fetch(location.href.split("#")[0], { cache: "no-store" });
+      if (!res.ok) return;
+      const next = moduleScripts(await res.text());
+      if (next && next !== cur) this.store.set({ updateAvailable: true });
+    } catch {
+      /* 오프라인 등: 다음에 다시 */
+    }
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []) {
@@ -402,7 +428,7 @@ export class Controller {
     const { alertShots, ...diag } = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M2 (ui v0.5)",
+      app: "maple-voice-alert M2.1 (ui v0.5)",
       templates: this.store.get().templates.map((t) => ({ cls: t.cls, user: t.user })),
       buffs: this.store.get().status?.buffs ?? [],
       userAgent: navigator.userAgent,
@@ -428,6 +454,8 @@ export class Controller {
     download(makeZip(entries), `maple-diagnostics-${stamp()}.zip`);
   }
 }
+
+const UPDATE_CHECK_MS = 10 * 60 * 1000;
 
 /** 알림 순간 버프창 그림 파일 이름(한국 시간 기준 시:분:초.밀리초) */
 function shotName(wall: number) {

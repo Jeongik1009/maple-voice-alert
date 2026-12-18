@@ -25,4 +25,6 @@ export const FULLSCREEN = {
   f04: "fullscreen/04_real_window_capture_1368x800.png",
   /** 실제 창 공유 프레임(M1 진단 리포트): 가운데 ':'이 흐린 7:23 칸 */
   f05: "fullscreen/05_real_window_buffs_1368x800.png",
+  /** 실제 창 공유 1024×768(사용자 진단): 미니맵 창이 모서리에서 10px 떨어져 있음 */
+  f06: "fullscreen/06_real_window_1024x768_1026x800.png",
 } as const;

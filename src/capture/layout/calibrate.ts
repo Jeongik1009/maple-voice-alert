@@ -1,6 +1,6 @@
 import type { Img, Rect } from "../../core/image";
 import { findMinimapFrame, findStatusBars, type MinimapFrame, type StatusBars } from "./anchors";
-import { trimContent } from "./trim";
+import { lineStat, trimContent } from "./trim";
 import { ROI_SIZE } from "./roi";
 
 /**
@@ -22,6 +22,44 @@ export const ANCHOR = {
    */
   mpTopToBottom: 34,
 } as const;
+
+/**
+ * 창 공유 프레임의 테두리: 위 1px + 제목 표시줄 30px, 좌우·아래 1px.
+ * fixture 04(1366×768), 사용자 진단 1282×752(1280×720)·1026×800(1024×768, fixture 06)에서 같았다.
+ */
+const TITLE = { min: 18, max: 60, uniform: 0.7 } as const;
+/** 제목 표시줄 색과 이만큼(채널별) 가까우면 같은 띠. 맨 아래 경계선 1줄은 색이 조금 다르다(fixture 04: 227,252,241). */
+const NEAR = 24;
+
+/**
+ * 창 공유 프레임이면 테두리 안쪽을 게임 영역으로 돌려준다.
+ * 조건: MP 바로 계산한 게임 아래 끝이 프레임 아래 끝 - 1px(±2)이고, 맨 위에 한 가지 색이 대부분인 제목 표시줄 띠가 있다.
+ * 미니맵 창이 모서리에서 떨어져 있거나(1024×768, fixture 06) HP 바가 가운데에서 벗어나 있어도(1280×720) 정확하다.
+ */
+function windowGame(img: Img, bottomFromBars: number): Rect | null {
+  if (Math.abs(bottomFromBars - (img.height - 1)) > 2) return null;
+  const step = Math.max(1, Math.floor(img.width / 600));
+  const first = lineStat(img, true, 1, 0, img.width, step);
+  if (first.modeFrac < TITLE.uniform) return null;
+  // 제목 표시줄 색(양자화 값의 대표색)과 비슷한 픽셀 비율. 아래쪽 몇 줄은 색이 아주 조금 달라진다(fixture 04).
+  const tr = ((first.mode >> 10) & 31) * 8 + 4;
+  const tg = ((first.mode >> 5) & 31) * 8 + 4;
+  const tb = (first.mode & 31) * 8 + 4;
+  const near = (y: number) => {
+    let n = 0;
+    let k = 0;
+    for (let x = 0; x < img.width; x += step, n++) {
+      const i = (y * img.width + x) * 4;
+      if (Math.abs(img.data[i] - tr) <= NEAR && Math.abs(img.data[i + 1] - tg) <= NEAR && Math.abs(img.data[i + 2] - tb) <= NEAR) k++;
+    }
+    return k / n;
+  };
+  let y = 2;
+  while (y < TITLE.max + 2 && near(y) >= TITLE.uniform) y++;
+  const title = y - 1;
+  if (title < TITLE.min || title > TITLE.max) return null;
+  return { left: 1, top: y, right: img.width - 1, bottom: img.height - 1 };
+}
 
 export interface Layout {
   frameWidth: number;
@@ -79,11 +117,13 @@ export function calibrate(img: Img): Layout | null {
   });
   if (!statusBars) return null;
 
-  const top = minimap.top - ANCHOR.mmTop;
-  const left = minimap.left !== null ? minimap.left - ANCHOR.mmLeft : content.left;
-  const centerX = statusBars.left + ANCHOR.hpToCenterX;
-  const right = 2 * centerX - left;
-  const bottom = statusBars.mpTop + ANCHOR.mpTopToBottom;
+  const barsBottom = statusBars.mpTop + ANCHOR.mpTopToBottom;
+  // 창 공유면 창 테두리로 정한다. 아니면(손으로 자른 스크린샷 등) 앵커로 정한다.
+  const win = windowGame(img, barsBottom);
+  const top = win ? win.top : minimap.top - ANCHOR.mmTop;
+  const left = win ? win.left : minimap.left !== null ? minimap.left - ANCHOR.mmLeft : content.left;
+  const right = win ? win.right : 2 * (statusBars.left + ANCHOR.hpToCenterX) - left;
+  const bottom = win ? win.bottom : barsBottom;
 
   // 앵커끼리 말이 안 되면(미니맵이 HP 바보다 아래 등) 실패
   if (bottom - top < 300 || right - left < 400) return null;

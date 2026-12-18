@@ -299,9 +299,9 @@ try {
     const tile = await pip.locator(".tile", { hasText: "사냥" }).locator(".tile-value").textContent().catch(() => "");
     check("사냥 중(데미지가 떠오르는 화면) → '활동 중', 데미지로 판정", h?.state === "armed" && h.lastActivity === "damage" && tile === "활동 중", `${JSON.stringify(h)} / 상태창 ${tile}`);
   }
-  // 보정(테스트용 10초. 1초마다 화면이 바뀌므로 데미지가 보이는 판정은 약 10번)
-  await page.evaluate(() => window.__mva.startCalibration(10000));
-  await page.waitForFunction(() => window.__mva.store.get().status?.calib?.result, null, { timeout: 15000 }).catch(() => {});
+  // 보정(테스트용 15초. 1초마다 화면이 바뀌므로 데미지가 보이는 판정은 약 15번, 필요 8번)
+  await page.evaluate(() => window.__mva.startCalibration(15000));
+  await page.waitForFunction(() => window.__mva.store.get().status?.calib?.result, null, { timeout: 20000 }).catch(() => {});
   await page.locator("details#calib > summary").click();
   await page.waitForTimeout(300);
   {
@@ -369,6 +369,21 @@ try {
   }
   await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_hunt.png") });
   await page.evaluate(() => window.__mva.resetDamageModel());
+
+  // 새 버전 안내: 서버의 index.html 스크립트 이름이 바뀌면 안내 띠를 띄운다(자동 새로고침은 하지 않음)
+  {
+    await page.evaluate(() => window.__mva.checkUpdate());
+    const before = await page.getByTestId("update-banner").count();
+    const pageUrl = page.url().split("#")[0];
+    await page.route(pageUrl, (route) =>
+      route.fulfill({ contentType: "text/html", body: '<script type="module" crossorigin src="/maple-voice-alert/assets/index-NEWBUILD.js"></script>' }),
+    );
+    await page.evaluate(() => window.__mva.checkUpdate());
+    await page.waitForTimeout(300);
+    const after = await page.getByTestId("update-banner").count();
+    await page.unroute(pageUrl);
+    check("새 버전이 배포되면 '새 버전이 나왔습니다' 안내(같은 버전이면 없음)", before === 0 && after === 1, `전 ${before} / 후 ${after}`);
+  }
 
   // 4) 탭 숨김 중 Worker 주기: 다른 탭을 앞으로 가져와 20초 측정
   await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png")]);
