@@ -61,6 +61,9 @@ function windowGame(img: Img, bottomFromBars: number): Rect | null {
   return { left: 1, top: y, right: img.width - 1, bottom: img.height - 1 };
 }
 
+/** 미니맵을 못 찾은 창 공유 프레임에서 쓰는 어림 자리(게임 왼쪽 위 기준, fixture 04 측정: 위 68·아래 144·오른쪽 222) */
+const MISSING_MINIMAP = { top: 60, bottom: 160, left: 4, right: 230 } as const;
+
 export interface Layout {
   frameWidth: number;
   frameHeight: number;
@@ -105,10 +108,9 @@ export function calibrate(img: Img): Layout | null {
     right: content.left + Math.min(w, Math.floor(cw * 0.55)),
     bottom: content.top + Math.min(h, Math.floor(ch * 0.7)),
   });
-  const minimap =
+  const found =
     findMinimapFrame(img, mmBox(ROI_SIZE.minimapMaxWidth + 20, ROI_SIZE.minimapMaxHeight + 40)) ??
     findMinimapFrame(img, mmBox(700, 520));
-  if (!minimap) return null;
   const statusBars = findStatusBars(img, {
     left: content.left + Math.floor(cw * 0.2),
     top: content.top + Math.floor(ch * 0.55),
@@ -120,6 +122,16 @@ export function calibrate(img: Img): Layout | null {
   const barsBottom = statusBars.mpTop + ANCHOR.mpTopToBottom;
   // 창 공유면 창 테두리로 정한다. 아니면(손으로 자른 스크린샷 등) 앵커로 정한다.
   const win = windowGame(img, barsBottom);
+  // (v0.7) 창 공유 프레임은 미니맵 없이도 게임 영역을 정할 수 있다. 미니맵을 접어 둔 채 시작해도
+  // 다른 알림은 동작하고, 룬 판정이 "미니맵을 찾지 못했습니다"를 알린다. 미니맵 앵커는 보통 자리로 어림한다.
+  if (!found && !win) return null;
+  const minimap: MinimapFrame = found ?? {
+    top: win!.top + MISSING_MINIMAP.top,
+    bottom: win!.top + MISSING_MINIMAP.bottom,
+    left: win!.left + MISSING_MINIMAP.left,
+    right: win!.left + MISSING_MINIMAP.right,
+    missing: true,
+  };
   const top = win ? win.top : minimap.top - ANCHOR.mmTop;
   const left = win ? win.left : minimap.left !== null ? minimap.left - ANCHOR.mmLeft : content.left;
   const right = win ? win.right : 2 * (statusBars.left + ANCHOR.hpToCenterX) - left;

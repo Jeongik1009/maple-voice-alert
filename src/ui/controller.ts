@@ -7,8 +7,10 @@ import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../storage/settings";
 import { makeZip, type ZipEntry } from "../storage/zip";
-import type { CellSample, DebugCell, DebugHunt, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
+import type { CellSample, DebugCell, DebugHunt, DebugRune, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
 import { loadDamageModel, saveDamageModel } from "../storage/damageModel";
+import { loadMinimapManual, sanitizeManual, saveMinimapManual } from "../storage/minimapManual";
+import type { ManualMinimap } from "../detectors/minimap/tracker";
 import { moduleScripts } from "./update";
 import type { DamageModel } from "../detectors/huntingStop/damage";
 import { loadAllTemplates, removeUserTemplate, resetUserTemplates, saveUserTemplate, toMsg, type TemplateEntry } from "../storage/templates";
@@ -25,6 +27,14 @@ export interface DebugFrame {
   rois: Rois | null;
   cells: DebugCell[];
   hunt: DebugHunt | null;
+  rune: DebugRune | null;
+}
+
+/** 미니맵 직접 지정 화면에 보여 줄 그림(게임 왼쪽 위). dx·dy: 그림 왼쪽 위가 게임 영역 왼쪽 위에서 떨어진 거리 */
+export interface MinimapShot {
+  image: ImageData;
+  dx: number;
+  dy: number;
 }
 
 export interface UiState {
@@ -47,6 +57,8 @@ export interface UiState {
   clips: ClipInfo[];
   /** 데미지 스킨 보정값(null = 기본값) */
   damageModel: DamageModel | null;
+  /** 미니맵 직접 지정 영역(null = 자동만) */
+  minimapManual: ManualMinimap | null;
   /** 배포된 새 버전이 있음(탭을 오래 열어 두면 옛 버전으로 계속 돌기 때문) */
   updateAvailable: boolean;
 }
@@ -69,6 +81,7 @@ export class Controller {
     picked: null,
     clips: [],
     damageModel: loadDamageModel(localStorage),
+    minimapManual: loadMinimapManual(localStorage),
     updateAvailable: false,
   });
   private worker: Worker;
@@ -103,6 +116,7 @@ export class Controller {
     void this.reloadTemplates();
     void this.clipPlayer.load().then(() => this.store.set({ clips: this.clipPlayer.list() }));
     this.post({ t: "damageModel", model: this.store.get().damageModel });
+    this.post({ t: "minimapManual", m: this.store.get().minimapManual });
     setInterval(() => void this.checkUpdate(), UPDATE_CHECK_MS);
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) void this.checkUpdate();
@@ -146,6 +160,7 @@ export class Controller {
       case "frame":
       case "diag":
       case "cells":
+      case "minimapShot":
         this.pending.get(m.reqId)?.(m);
         this.pending.delete(m.reqId);
         break;
@@ -294,6 +309,30 @@ export class Controller {
     this.post({ t: "damageModel", model: null });
   }
 
+  // ---------- 미니맵 직접 지정(FR-5.1 예비 수단) ----------
+  /** 지금 게임 왼쪽 위(미니맵 탐색 범위) 그림. 공유 중이 아니거나 게임 영역을 못 찾았으면 null */
+  async minimapShot(): Promise<MinimapShot | null> {
+    const m = await this.request<Extract<FromWorker, { t: "minimapShot" }>>((reqId) => ({ t: "minimapShot", reqId }));
+    if (!m.rgba) {
+      this.store.set({ message: "먼저 메이플 창을 공유해 주세요. 게임 화면을 찾은 뒤에 고를 수 있습니다." });
+      return null;
+    }
+    return { image: new ImageData(new Uint8ClampedArray(m.rgba), m.w, m.h), dx: m.dx, dy: m.dy };
+  }
+
+  /** 그림 위에서 고른 사각형(그림 좌표)을 게임 영역 기준으로 바꿔 저장한다 */
+  saveMinimapManual(shot: Pick<MinimapShot, "dx" | "dy">, r: { x: number; y: number; w: number; h: number } | null) {
+    const m = r ? sanitizeManual({ dx: shot.dx + r.x, dy: shot.dy + r.y, w: r.w, h: r.h }) : null;
+    if (r && !m) {
+      this.store.set({ message: "영역이 너무 작습니다. 미니맵 지도 전체를 덮도록 다시 끌어 주세요." });
+      return false;
+    }
+    saveMinimapManual(localStorage, m);
+    this.store.set({ minimapManual: m });
+    this.post({ t: "minimapManual", m });
+    return true;
+  }
+
   testAlert() {
     this.speaker.say("테스트 음성입니다");
   }
@@ -428,7 +467,7 @@ export class Controller {
     const { alertShots, ...diag } = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M2.2 (ui v0.5)",
+      app: "maple-voice-alert M3 (ui v0.6)",
       templates: this.store.get().templates.map((t) => ({ cls: t.cls, user: t.user })),
       buffs: this.store.get().status?.buffs ?? [],
       userAgent: navigator.userAgent,

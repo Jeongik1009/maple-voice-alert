@@ -185,3 +185,21 @@ describe("LayoutTracker: 재보정", () => {
     expect(t.update(black).lost).toBe(true);
   });
 });
+
+describe("calibrate: 미니맵을 접어 둔 경우(v0.7)", () => {
+  const blank = (img: Img, r: { left: number; top: number; right: number; bottom: number }) => {
+    const d = new Uint8ClampedArray(img.data);
+    for (let y = r.top; y < r.bottom; y++) for (let x = r.left; x < r.right; x++) d.set([24, 28, 40, 255], (y * img.width + x) * 4);
+    return { ...img, data: d };
+  };
+  it("창 공유 프레임(04)은 미니맵이 없어도 같은 게임 영역을 얻고, 미니맵은 어림값으로 둔다", () => {
+    const L = calibrate(blank(f.f04, { left: 0, top: 90, right: 260, bottom: 200 }))!;
+    expect(L).not.toBeNull();
+    expect(L.game).toEqual({ left: 1, top: 31, right: 1367, bottom: 799 });
+    expect(L.anchors.minimap.missing).toBe(true);
+    expect(calibrate(f.f04)!.anchors.minimap.missing).toBeUndefined();
+  });
+  it("손으로 자른 스크린샷(02)은 미니맵 없이는 정하지 않는다", () => {
+    expect(calibrate(blank(f.f02, { left: 0, top: 50, right: 260, bottom: 180 }))).toBeNull();
+  });
+});

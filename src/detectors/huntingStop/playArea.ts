@@ -23,12 +23,22 @@ export interface PlayArea {
   excludes: Rect[];
 }
 
-export function playArea(L: Layout, rois: Rois): PlayArea {
+/**
+ * liveMinimap: 룬 판정이 지금 쓰는 미니맵 안쪽 영역(M3). 맵이 바뀌어 미니맵이 처음보다 커졌으면 그만큼 더 뺀다.
+ * (게임 영역을 처음 정할 때의 미니맵만 빼면, 커진 미니맵 안에서 움직이는 점이 데미지로 잡힐 수 있다)
+ */
+export function playArea(L: Layout, rois: Rois, liveMinimap: Rect | null = null): PlayArea {
   const g = L.game;
   const frame = { left: 0, top: 0, right: L.frameWidth, bottom: L.frameHeight };
   const mm = L.anchors.minimap;
   const area = clipRect({ left: g.left, top: g.top, right: g.right, bottom: L.anchors.statusBars.hpTop - PLAY.bottomAboveHp }, frame);
-  const mmRight = mm.right ?? (mm.left ?? g.left) + PLAY.minimapFallbackWidth;
-  const minimap = clipRect({ left: g.left, top: g.top, right: mmRight + PLAY.rightOfMinimap, bottom: mm.bottom + PLAY.belowMinimap }, frame);
+  let mmRight = mm.right ?? (mm.left ?? g.left) + PLAY.minimapFallbackWidth;
+  let mmBottom = mm.bottom;
+  if (liveMinimap) {
+    // 안쪽 영역 → 테두리 바깥(2px)
+    mmRight = Math.max(mmRight, liveMinimap.right + 2);
+    mmBottom = Math.max(mmBottom, liveMinimap.bottom + 2);
+  }
+  const minimap = clipRect({ left: g.left, top: g.top, right: mmRight + PLAY.rightOfMinimap, bottom: mmBottom + PLAY.belowMinimap }, frame);
   return { area, excludes: [rois.buffBar, minimap] };
 }

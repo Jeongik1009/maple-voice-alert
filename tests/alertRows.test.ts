@@ -37,3 +37,17 @@ describe("알림 표 상태", () => {
     expect(half.title).toContain("소형 재물 획득의 비약");
   });
 });
+
+describe("룬 상태 글(M3)", () => {
+  const S = DEFAULT_SETTINGS;
+  const rune = (p: object) => status({ rune: { state: "none", sinceSec: null, minimap: "auto", lost: false, hasManual: false, ...p } as never });
+  it("없음 / 룬 있음 n초 / 미니맵 못 찾음 / 직접 지정", () => {
+    expect(rowStatus("rune", S, true, rune({})).text).toBe("없음");
+    const p = rowStatus("rune", S, true, rune({ state: "present", sinceSec: 12.7 }));
+    expect(p).toMatchObject({ text: "룬 있음 12초", tone: "bad" });
+    expect(rowStatus("rune", S, true, rune({ minimap: "none", lost: true })).text).toBe("미니맵 못 찾음");
+    expect(rowStatus("rune", S, true, rune({ minimap: "manual", hasManual: true })).text).toBe("없음 · 직접 지정");
+    expect(rowStatus("rune", S, false, rune({})).text).toBe("대기");
+    expect(rowStatus("rune", { ...S, enabled: { ...S.enabled, rune: false } }, true, rune({})).text).toBe("꺼짐");
+  });
+});

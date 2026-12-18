@@ -5,7 +5,7 @@ import { CLIP_SLOTS, MAX_CLIP_SEC } from "../alerts/clips";
 import type { CellSample } from "../worker/protocol";
 import { SETTING_META, type NumericKey, type ThemeSetting } from "../storage/settings";
 import { BUFF_ROWS, remainText, rowStatus, SKILL_ROWS, WATCH_ROWS, type AlertRow } from "./alertRows";
-import type { Controller } from "./controller";
+import type { Controller, MinimapShot } from "./controller";
 import { DebugOverlay } from "./DebugOverlay";
 import { Icon, type IconName } from "./icons";
 import { openPip } from "./pip";
@@ -361,6 +361,7 @@ function AlertsPanel({ c }: { c: Controller }) {
         remain={false}
       />
       <DamageCalibration c={c} />
+      <MinimapPicker c={c} />
     </section>
   );
 }
@@ -420,6 +421,117 @@ function DamageCalibration({ c }: { c: Controller }) {
             최근 데미지 {h.damage} / 기준 {h.threshold} · 정상 사냥 중 가장 긴 공백 {h.longestGapSec.toFixed(1)}초
           </p>
         )}
+      </div>
+    </details>
+  );
+}
+
+// ---------------------------------------------------------------- 미니맵 직접 지정(FR-5.1 예비 수단)
+
+type Box = { x: number; y: number; w: number; h: number };
+
+function MinimapPicker({ c }: { c: Controller }) {
+  const st = useStore(c.store);
+  const manual = st.minimapManual;
+  const r = st.status?.rune;
+  const [shot, setShot] = useState<MinimapShot | null>(null);
+  const [box, setBox] = useState<Box | null>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const drag = useRef<{ x: number; y: number } | null>(null);
+
+  // 그림과 고른 사각형(저장된 영역은 점선)을 그린다
+  useEffect(() => {
+    const cv = canvas.current;
+    if (!cv || !shot) return;
+    cv.width = shot.image.width;
+    cv.height = shot.image.height;
+    const ctx = cv.getContext("2d")!;
+    ctx.putImageData(shot.image, 0, 0);
+    ctx.lineWidth = 2;
+    if (manual) {
+      ctx.setLineDash([4, 3]);
+      ctx.strokeStyle = "#f59e0b";
+      ctx.strokeRect(manual.dx - shot.dx, manual.dy - shot.dy, manual.w, manual.h);
+      ctx.setLineDash([]);
+    }
+    if (box) {
+      ctx.strokeStyle = "#22c55e";
+      ctx.strokeRect(box.x + 0.5, box.y + 0.5, box.w, box.h);
+    }
+  }, [shot, box, manual]);
+
+  const at = (e: PointerEvent) => {
+    const cv = canvas.current!;
+    const b = cv.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.min(cv.width, Math.round(((e.clientX - b.left) * cv.width) / b.width))),
+      y: Math.max(0, Math.min(cv.height, Math.round(((e.clientY - b.top) * cv.height) / b.height))),
+    };
+  };
+  const onDown = (e: PointerEvent) => {
+    drag.current = at(e);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    setBox(null);
+  };
+  const onMove = (e: PointerEvent) => {
+    const a = drag.current;
+    if (!a) return;
+    const p = at(e);
+    setBox({ x: Math.min(a.x, p.x), y: Math.min(a.y, p.y), w: Math.abs(p.x - a.x), h: Math.abs(p.y - a.y) });
+  };
+  const onUp = () => {
+    drag.current = null;
+  };
+
+  const status = !r ? "세션 중에 표시" : r.minimap === "auto" ? "자동으로 찾는 중" : r.minimap === "manual" ? "직접 지정한 영역 사용 중" : "미니맵 못 찾음";
+  return (
+    <details class="block registry calib" id="minimap">
+      <summary class="block-head">
+        <h3>미니맵 직접 지정</h3>
+        <span class="badge" data-testid="minimap-badge">
+          {manual ? "지정함" : "자동만"}
+        </span>
+        <Tip text="룬은 미니맵에서 찾습니다. 미니맵은 맵이 바뀔 때마다 자동으로 다시 찾습니다. 자동으로 못 찾는 경우에만 여기서 정한 영역을 씁니다." />
+      </summary>
+      <div class="registry-body">
+        <p class="hint">
+          보통은 필요 없습니다. "미니맵을 찾지 못했습니다"가 들릴 때, 미니맵을 펼친 상태에서 <b>[지금 화면에서 고르기]</b>를 누르고 지도 그림을 마우스로 끌어 덮은 뒤 저장하세요.
+        </p>
+        <div class="calib-run">
+          <button class="primary" data-testid="minimap-shot" onClick={async () => setShot(await c.minimapShot())}>
+            지금 화면에서 고르기
+          </button>
+          <button
+            data-testid="minimap-save"
+            disabled={!shot || !box || box.w < 20 || box.h < 20}
+            onClick={() => {
+              if (shot && box && c.saveMinimapManual(shot, box)) {
+                setShot(null);
+                setBox(null);
+              }
+            }}
+          >
+            저장
+          </button>
+          <button disabled={!manual} onClick={() => c.saveMinimapManual({ dx: 0, dy: 0 }, null)}>
+            자동 찾기만 쓰기
+          </button>
+        </div>
+        {shot && (
+          <canvas
+            ref={canvas}
+            class="minimap-pick"
+            data-testid="minimap-canvas"
+            aria-label="게임 화면 왼쪽 위. 마우스로 끌어 미니맵 지도 영역을 고르세요"
+            onPointerDown={onDown}
+            onPointerMove={onMove}
+            onPointerUp={onUp}
+          />
+        )}
+        <p class="calib-state" data-testid="minimap-state">
+          {status}
+          {manual ? ` · 지정 영역 ${manual.w}×${manual.h}` : ""}
+        </p>
       </div>
     </details>
   );
@@ -796,7 +908,7 @@ function Guide() {
             <li>메이플 창을 최소화하면 화면을 읽을 수 없습니다. 다른 창 뒤에 두는 것은 괜찮습니다.</li>
             <li>게임 화면은 이 PC 밖으로 나가지 않습니다.</li>
             <li>스킬·버프는 버프창 아이콘을 읽습니다. 4배 쿠폰·소형 재획비는 처음 한 번 "아이콘 등록"이 필요합니다.</li>
-            <li>룬·사냥 멈춤·거짓말 탐지기 인식은 단계별로 추가되고 있습니다. "준비 중" 표시는 아직 인식하지 않는다는 뜻입니다.</li>
+            <li>거짓말 탐지기 인식은 다음 단계에서 추가됩니다. "준비 중" 표시는 아직 인식하지 않는다는 뜻입니다.</li>
           </ul>
         </div>
       </div>

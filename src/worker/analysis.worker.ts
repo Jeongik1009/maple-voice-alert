@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
 import { AlertManager, type Priority } from "../alerts/AlertManager";
 import { realClock } from "../core/clock";
-import type { Img } from "../core/image";
+import type { Img, Rect } from "../core/image";
 import { LayoutTracker } from "../capture/layout/LayoutTracker";
 import {
   HASH_H,
@@ -27,6 +27,9 @@ import {
 import { EXP_MIN_CHANGED, expDiff, expRect, expSignature, type ExpSignature } from "../detectors/huntingStop/exp";
 import { HuntingStopMachine, type HuntEvent } from "../detectors/huntingStop/stopMachine";
 import { CALIBRATE_MS, DamageCalibrator } from "../detectors/huntingStop/calibrate";
+import { findMinimapInner, manualRect, MinimapTracker, type ManualMinimap, type MinimapEvent } from "../detectors/minimap/tracker";
+import { findRunes } from "../detectors/rune/detect";
+import { RuneMachine, type RuneEvent } from "../detectors/rune/runeMachine";
 import { DetectorScheduler, IntervalStats } from "./DetectorScheduler";
 import type {
   BuffLogEntry,
@@ -34,10 +37,13 @@ import type {
   CalibStatus,
   DebugCell,
   DebugHunt,
+  DebugRune,
   DiagReport,
   FromWorker,
   HuntLogEntry,
   HuntStatus,
+  RuneLogEntry,
+  RuneStatus,
   SessionState,
   StatusSnapshot,
   ToWorker,
@@ -89,7 +95,7 @@ let lastBuffRoi: Img | null = null;
 const buffLog: BuffLogEntry[] = [];
 const alertShots: DiagReport["alertShots"] = [];
 const BUFF_LOG_MAX = 600;
-const ALERT_SHOTS_MAX = 18;
+const ALERT_SHOTS_MAX = 24;
 function logBuff(e: Omit<BuffLogEntry, "wall" | "atMs">) {
   buffLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
   if (buffLog.length > BUFF_LOG_MAX) buffLog.shift();
@@ -255,7 +261,7 @@ scheduler.register("hunting", 4, ({ f, t }) => {
     resetHuntFrames();
     return;
   }
-  const pa = playArea(L, rois);
+  const pa = playArea(L, rois, liveMinimap);
   const er = expRect(L);
   const band = {
     left: Math.min(pa.area.left, er.left),
@@ -341,6 +347,142 @@ scheduler.register("hunting", 4, ({ f, t }) => {
   huntSec.expN = Math.max(huntSec.expN, expN);
 });
 let calibPrev: StrokeMask | null = null;
+
+// ---------- 룬(FR-5): 2Hz, 미니맵 탐색 범위만 읽는다 ----------
+const minimap = new MinimapTracker(realClock);
+const rune = new RuneMachine(realClock);
+let manualMinimap: ManualMinimap | null = null;
+/** 지금 쓰는 미니맵 안쪽 영역(사냥 멈춤 판정 영역에서도 뺀다) */
+let liveMinimap: Rect | null = null;
+let runeDebug: DebugRune | null = null;
+let runeStatusCache: Omit<RuneStatus, "sinceSec" | "state"> = { minimap: "none", lost: false, hasManual: false };
+let minimapAlerted = false;
+const runeLog: RuneLogEntry[] = [];
+const RUNE_LOG_MAX = 1000;
+let nearShots = 0;
+const NEAR_SHOTS_MAX = 6;
+let lastNearLogAt = 0;
+let mmCanvas = new OffscreenCanvas(1, 1);
+let mmCtx = mmCanvas.getContext("2d", { willReadFrequently: true })!;
+const RUNE_TEXT = "룬이 생성되었습니다";
+const MINIMAP_TEXT = "미니맵을 찾지 못했습니다";
+const P3: Priority = 3;
+
+const runeWanted = () => session !== "idle" && settings.enabled.rune;
+function logRune(e: Omit<RuneLogEntry, "wall" | "atMs">) {
+  runeLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
+  if (runeLog.length > RUNE_LOG_MAX) runeLog.shift();
+}
+const rectText = (r: Rect) => `${r.right - r.left}×${r.bottom - r.top} @(${r.left},${r.top})`;
+function minimapEventText(e: MinimapEvent) {
+  switch (e.type) {
+    case "found":
+      return `미니맵 찾음 ${rectText(e.rect)}`;
+    case "changed":
+      return `미니맵 바뀜(맵 이동) ${rectText(e.from)} → ${rectText(e.to)}`;
+    case "lost":
+      return "미니맵을 10초 넘게 못 찾음";
+    case "manual":
+      return `직접 지정한 영역 사용 ${rectText(e.rect)}`;
+  }
+}
+function runeEventText(e: RuneEvent) {
+  switch (e.type) {
+    case "appeared":
+      return "룬 생김(2번 연속 확인)";
+    case "gone":
+      return `룬 사라짐(${e.afterSec}초 동안 있었음)`;
+    case "paused":
+      return "판정 잠시 멈춤(화면 이상)";
+    case "unpaused":
+      return "판정 다시 시작";
+  }
+}
+const offRect = (r: Rect, dx: number, dy: number): Rect => ({ left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy });
+
+scheduler.register("rune", 2, ({ f }) => {
+  const L = tracker.layout;
+  const rois = tracker.rois;
+  if (!L || !rois || layoutLost || (!runeWanted() && !debugOn)) {
+    runeDebug = null;
+    return;
+  }
+  const sr = rois.minimapSearch;
+  const w = sr.right - sr.left;
+  const h = sr.bottom - sr.top;
+  if (w < 40 || h < 40) return;
+  if (mmCanvas.width !== w || mmCanvas.height !== h) {
+    mmCanvas = new OffscreenCanvas(w, h);
+    mmCtx = mmCanvas.getContext("2d", { willReadFrequently: true })!;
+  }
+  mmCtx.drawImage(f, sr.left, sr.top, w, h, 0, 0, w, h);
+  const img = mmCtx.getImageData(0, 0, w, h);
+  const local = findMinimapInner(img, { left: 0, top: 0, right: w, bottom: h });
+  const mm = minimap.update(local && offRect(local, sr.left, sr.top), manualRect(manualMinimap, L.game));
+  liveMinimap = mm.inner;
+  runeStatusCache = { minimap: mm.source, lost: mm.lost, hasManual: !!manualMinimap };
+  for (const e of mm.events) logRune({ type: "minimap", text: minimapEventText(e), rect: "rect" in e ? e.rect : "to" in e ? e.to : undefined });
+  const hits = mm.inner ? findRunes(img, offRect(mm.inner, -sr.left, -sr.top)).map((x) => ({ ...x, cx: x.cx + sr.left, cy: x.cy + sr.top })) : [];
+  const seen = hits.some((x) => x.ok);
+  if (debugOn) runeDebug = { minimap: mm.inner, source: mm.source, hits: hits.map(({ cx, cy, ok }) => ({ cx, cy, ok })) };
+  if (!runeWanted()) return;
+
+  // 미니맵을 오래 못 찾으면 한 번 알린다(직접 지정 영역이 있으면 그걸 쓰므로 알리지 않음)
+  const missing = mm.lost && mm.source === "none" && session === "running";
+  if (missing && !minimapAlerted) {
+    minimapAlerted = true;
+    alerts.raise({ key: "minimap", priority: P3, text: MINIMAP_TEXT, clips: ["minimap"] });
+    logRune({ type: "alert", text: MINIMAP_TEXT });
+  } else if (!mm.lost && minimapAlerted) {
+    minimapAlerted = false;
+    alerts.clear("minimap");
+  }
+
+  const before = rune.current;
+  const res = rune.update({ seen, blocked: session !== "running" });
+  const hit = hits.find((x) => x.ok);
+  if (hit && before === "none") logRune({ type: "seen", state: res.snap.state, text: "룬 보임", hit });
+  for (const e of res.events) logRune({ type: "event", state: res.snap.state, text: runeEventText(e) });
+  if (res.alert === "raise") {
+    alerts.raise({ key: "rune", priority: P3, text: RUNE_TEXT, repeatSec: settings.runeRepeatSec, clips: ["rune"] });
+    logRune({ type: "alert", state: "present", text: RUNE_TEXT, hit });
+    if (mm.inner) shootMinimap(img, offRect(mm.inner, -sr.left, -sr.top), RUNE_TEXT);
+  } else if (res.alert === "clear") alerts.clear("rune");
+  // 근소 탈락(보라 덩어리가 꽤 큰데 룬은 아님): 기록하고 그림을 몇 장 남긴다
+  const near = hits.find((x) => !x.ok && x.visible >= 0.4);
+  const t = now();
+  if (near && !seen && t - lastNearLogAt >= 2000) {
+    lastNearLogAt = t;
+    logRune({ type: "near", text: `룬 비슷한 것(탈락: ${near.reason})`, hit: near });
+    if (nearShots < NEAR_SHOTS_MAX && mm.inner) {
+      nearShots++;
+      shootMinimap(img, offRect(mm.inner, -sr.left, -sr.top), `룬 비슷한 것(${near.reason}, ${Math.round(near.visible * 100)}%)`);
+    }
+  }
+});
+
+/** 미니맵 안쪽(둘레 4px 포함, 원래 크기) 그림을 진단 리포트에 남긴다 */
+function shootMinimap(img: ImageData, r: Rect, text: string) {
+  const x = Math.max(0, r.left - 4);
+  const y = Math.max(0, r.top - 4);
+  const w = Math.min(img.width - x, r.right - r.left + 8);
+  const h = Math.min(img.height - y, r.bottom - r.top + 8);
+  if (w <= 0 || h <= 0) return;
+  const c = new OffscreenCanvas(w, h);
+  c.getContext("2d")!.putImageData(img, -x, -y, x, y, w, h);
+  const wall = Date.now();
+  c.convertToBlob({ type: "image/png" }).then((png) => {
+    alertShots.push({ wall, text, png });
+    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+  });
+}
+
+function runeStatus(t: number): RuneStatus | null {
+  if (!runeWanted() || rune.current === "off") return null;
+  const s = rune.snapshot(t);
+  return { state: s.state, sinceSec: s.sinceSec, ...runeStatusCache };
+}
+
 const STOP_TEXT = "사냥이 멈췄습니다";
 const P2: Priority = 2;
 
@@ -439,7 +581,7 @@ function onFrame(f: FrameLike) {
       const dw = Math.min(w, 960);
       createImageBitmap(f, { resizeWidth: dw, resizeHeight: Math.round((h * dw) / w) }).then((bmp) =>
         post(
-          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois, cells: buffCells, hunt: huntDebug },
+          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois, cells: buffCells, hunt: huntDebug, rune: runeDebug },
           [bmp],
         ),
       );
@@ -521,12 +663,19 @@ function startSession() {
   idleBefore = 0;
   expShots = 0;
   logHunt({ type: "session", text: "start" });
+  if (settings.enabled.rune) rune.start();
+  minimap.reset();
+  minimapAlerted = false;
+  nearShots = 0;
+  logRune({ type: "session", text: "start" });
 }
 
 function stopSession() {
   logBuff({ type: "session", text: "stop" });
   logHunt({ type: "session", text: "stop" });
   hunt.stop();
+  rune.stop();
+  logRune({ type: "session", text: "stop" });
   alerts.clearAll();
   health = null;
   session = "idle";
@@ -587,7 +736,6 @@ function snapshot(t: number): StatusSnapshot {
     fps: Math.round(fps * 10) / 10,
     layout: tracker.layout ? (layoutLost ? "lost" : "ok") : "none",
     game: tracker.layout?.game ?? null,
-    minimap: "준비 중",
     health: st?.issues ?? [],
     slow: st?.slow ?? false,
     latencyMs: Math.round(scheduler.latencyLast),
@@ -602,6 +750,7 @@ function snapshot(t: number): StatusSnapshot {
     buffbarActive,
     hunting: huntStatus(t),
     calib: calibStatus(t),
+    rune: runeStatus(t),
   };
 }
 
@@ -624,6 +773,8 @@ function diag(): DiagReport {
     alertShots,
     huntLog,
     damageModel,
+    runeLog,
+    minimapManual: manualMinimap,
   };
 }
 
@@ -638,6 +789,8 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       source = "live";
       forceCalibrate = true;
       tracker.reset();
+      minimap.reset();
+      liveMinimap = null;
       resetBuffs();
       lastBuffRoi = null;
       if (health) health = new HealthMonitor(now());
@@ -658,7 +811,16 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       break;
     case "settings": {
       const wasOn = settings.enabled.stop;
+      const runeWasOn = settings.enabled.rune;
       settings = m.settings;
+      if (session !== "idle" && runeWasOn !== settings.enabled.rune) {
+        if (settings.enabled.rune) rune.start();
+        else {
+          if (rune.stop() === "clear") alerts.clear("rune");
+          if (minimapAlerted) alerts.clear("minimap");
+          minimapAlerted = false;
+        }
+      }
       // 세션 중에 사냥 멈춤을 켜거나 끄면 바로 반영한다
       if (session !== "idle" && wasOn !== settings.enabled.stop) {
         if (settings.enabled.stop) hunt.start();
@@ -736,6 +898,24 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
         logHunt({ type: "calib", text: "보정 취소" });
       }
       break;
+    case "minimapManual":
+      manualMinimap = m.m;
+      logRune({ type: "minimap", text: m.m ? `직접 지정 저장 ${m.m.w}×${m.m.h} (게임 왼쪽 위에서 ${m.m.dx},${m.m.dy})` : "직접 지정 지움(자동만)" });
+      break;
+    case "minimapShot": {
+      const L = tracker.layout;
+      const sr = tracker.rois?.minimapSearch;
+      if (!L || !sr || source !== "live" || mmCanvas.width !== sr.right - sr.left || mmCanvas.height !== sr.bottom - sr.top) {
+        post({ t: "minimapShot", reqId: m.reqId, rgba: null, w: 0, h: 0, dx: 0, dy: 0 });
+        break;
+      }
+      const id = mmCtx.getImageData(0, 0, mmCanvas.width, mmCanvas.height);
+      post(
+        { t: "minimapShot", reqId: m.reqId, rgba: id.data, w: id.width, h: id.height, dx: sr.left - L.game.left, dy: sr.top - L.game.top },
+        [id.data.buffer],
+      );
+      break;
+    }
     case "testAlert":
       alerts.raise({ key: "test", priority: 4, text: "테스트 알림입니다" });
       break;

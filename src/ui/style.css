@@ -388,6 +388,7 @@ label.file-btn input { position: absolute; width: 1px; height: 1px; opacity: 0; 
 .calib-run { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .calib-run .meter { flex: 1 1 200px; height: 10px; border-radius: 999px; background: var(--sunken); overflow: hidden; }
 .calib-run .meter > span { display: block; height: 100%; background: var(--accent); transition: width .25s; }
+.minimap-pick { display: block; margin-top: 12px; width: 100%; max-width: 640px; image-rendering: pixelated; cursor: crosshair; border-radius: 6px; border: 1px solid var(--line); touch-action: none; }
 .calib-state { margin: 10px 0 0; font-size: 13px; color: var(--text-2); display: flex; align-items: center; gap: 6px; }
 .banner.update { background: var(--info-soft); border-color: var(--info); }
 .banner.update .icon { color: var(--info); }

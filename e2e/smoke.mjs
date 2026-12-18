@@ -370,6 +370,144 @@ try {
   await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_hunt.png") });
   await page.evaluate(() => window.__mva.resetDamageModel());
 
+  // M3) 룬: 04(마을 미니맵)에 rune.png의 룬을 찍은 프레임 등을 만든다
+  {
+    const { createCanvas, loadImage } = createRequire(import.meta.url)("@napi-rs/canvas");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const load = (p) => loadImage(readFileSync(resolve(root, p)));
+    const base = await load("fixtures/fullscreen/04_real_window_capture_1368x800.png");
+    const rune = await load("fixtures/minimap/rune.png");
+    const occ = await load("fixtures/minimap/rune_occluded_by_cursor.png");
+    const make = (name, { stamp, noMinimap }) => {
+      const cv = createCanvas(base.width, base.height);
+      const g = cv.getContext("2d");
+      g.drawImage(base, 0, 0);
+      if (noMinimap) {
+        g.fillStyle = "rgb(24,28,40)";
+        g.fillRect(0, 90, 260, 110);
+      }
+      // 룬 중심을 (115,108)에: rune.png (103,44), 커서 가림 (104,45)이 중심
+      if (stamp === "rune") g.drawImage(rune, 98, 39, 11, 11, 110, 103, 11, 11);
+      if (stamp === "cursor") g.drawImage(occ, 99, 40, 11, 11, 110, 103, 11, 11);
+      writeFileSync(resolve(out, name), cv.toBuffer("image/png"));
+    };
+    make("04_rune.png", { stamp: "rune" });
+    make("04_rune_cursor.png", { stamp: "cursor" });
+    make("04_nomm.png", { noMinimap: true });
+    make("04_nomm_rune.png", { stamp: "rune", noMinimap: true });
+  }
+  const f04 = resolve(root, "fixtures/fullscreen/04_real_window_capture_1368x800.png");
+  const runeAlertOn = () => page.evaluate(() => !!window.__mva.store.get().status?.alerts.some((a) => a.key === "rune"));
+  await page.evaluate(() => {
+    const s = window.__mva.store.get().settings;
+    window.__mva.stopSession();
+    window.__mva.updateSettings({ enabled: { ...s.enabled, stop: false, rune: true }, runeRepeatSec: 3 });
+  });
+  await page.getByTestId("clip-file-rune").setInputFiles(resolve(out, "janus.wav"));
+  await page.getByTestId("replay-files").setInputFiles([resolve(out, "04_rune.png")]);
+  await page.waitForFunction(() => window.__mva.store.get().source?.label?.includes("04_rune"), null, { timeout: 10000 });
+  await page.evaluate(() => {
+    window.__spoken.length = 0;
+    window.__played.length = 0;
+  });
+  const runeStart = await page.evaluate(() => performance.now());
+  await page.getByTestId("start").click();
+  await page.waitForFunction(() => window.__played.length > 0, null, { timeout: 8000 }).catch(() => {});
+  {
+    const p = await page.evaluate(() => window.__played.map((x) => x.at));
+    const dt = p.length ? (p[0] - runeStart) / 1000 : -1;
+    const said = await spoken();
+    check("룬이 있는 미니맵 → '룬이 생성되었습니다'(녹음 파일로)", dt > 0 && dt <= 4 && !said.includes("룬이 생성되었습니다"), `시작 후 ${dt.toFixed(1)}초, 기계 음성 ${JSON.stringify(said)}`);
+  }
+  await page.waitForTimeout(500);
+  {
+    const hero = await pip.locator(".pip.tone-p3 .hero-word").textContent().catch(() => "");
+    const tile = await pip.locator(".tile", { hasText: "룬" }).locator(".tile-value").textContent().catch(() => "");
+    check("상태창 가운데에 '룬이 생성되었습니다', 룬 칸에 '룬 있음'", hero === "룬이 생성되었습니다" && tile.startsWith("룬 있음"), `${hero} / ${tile}`);
+    await pip.screenshot({ path: resolve(out, "pip_rune.png") });
+  }
+  await page.waitForTimeout(3500);
+  check("룬이 있는 동안 3초마다 반복", (await page.evaluate(() => window.__played.length)) >= 2, `${await page.evaluate(() => window.__played.length)}번`);
+  // 커서가 룬을 덮은 화면과 번갈아도 계속 '있음'
+  await page.getByTestId("replay-files").setInputFiles([resolve(out, "04_rune.png"), resolve(out, "04_rune_cursor.png")]);
+  await page.waitForTimeout(4500);
+  {
+    const st = await page.evaluate(() => window.__mva.store.get().status?.rune);
+    check("커서가 룬을 덮은 화면과 번갈아도 계속 '룬 있음'", (await runeAlertOn()) && st?.state === "present", JSON.stringify(st));
+  }
+  // 룬을 쓰면(사라지면) 약 3초 뒤 해제
+  await page.getByTestId("replay-files").setInputFiles([f04]);
+  const goneAt = await page.evaluate(() => performance.now());
+  await page.waitForFunction(() => !window.__mva.store.get().status?.alerts.some((a) => a.key === "rune"), null, { timeout: 8000 }).catch(() => {});
+  {
+    const dt = (await page.evaluate(() => performance.now())) - goneAt;
+    check("룬이 사라지면 약 3초 뒤 알림 해제", !(await runeAlertOn()) && dt >= 2500 && dt <= 5500, `${(dt / 1000).toFixed(1)}초`);
+  }
+  // 미니맵을 접으면 10초 뒤 '미니맵을 찾지 못했습니다' 한 번
+  await page.evaluate(() => {
+    window.__spoken.length = 0;
+    window.__played.length = 0;
+  });
+  await page.getByTestId("replay-files").setInputFiles([resolve(out, "04_nomm.png")]);
+  await page.waitForFunction(() => window.__spoken.some((s) => s.text === "미니맵을 찾지 못했습니다"), null, { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(3000);
+  {
+    const n = (await spoken()).filter((x) => x === "미니맵을 찾지 못했습니다").length;
+    const tile = await pip.locator(".tile", { hasText: "룬" }).locator(".tile-value").textContent().catch(() => "");
+    check("미니맵이 10초 넘게 안 보이면 '미니맵을 찾지 못했습니다'를 한 번만", n === 1 && tile === "미니맵 못 찾음", `${n}번 / 상태창 ${tile}`);
+  }
+  // 직접 지정: 그림 위에서 끌어 저장하면 그 영역에서 룬을 찾는다
+  await page.getByTestId("replay-files").setInputFiles([resolve(out, "04_nomm_rune.png")]);
+  await page.waitForTimeout(1200);
+  await page.locator("details#minimap > summary").click();
+  await page.getByTestId("minimap-shot").click();
+  await page.getByTestId("minimap-canvas").waitFor({ timeout: 5000 });
+  {
+    const cv = page.getByTestId("minimap-canvas");
+    const b = await cv.boundingBox();
+    const size = await cv.evaluate((el) => ({ w: el.width, h: el.height }));
+    const k = b.width / size.w;
+    // 게임 왼쪽 위 기준 (15,65)~(215,140) = 프레임 (16,96)~(216,171): 지운 미니맵 자리, 룬(115,108)을 덮는다
+    await page.mouse.move(b.x + 15 * k, b.y + 65 * k);
+    await page.mouse.down();
+    await page.mouse.move(b.x + 120 * k, b.y + 100 * k, { steps: 4 });
+    await page.mouse.move(b.x + 215 * k, b.y + 140 * k, { steps: 4 });
+    await page.mouse.up();
+    await page.locator("details#minimap").screenshot({ path: resolve(out, "minimap_pick.png") });
+    await page.getByTestId("minimap-save").click();
+  }
+  await page.waitForFunction(() => window.__mva.store.get().status?.alerts.some((a) => a.key === "rune"), null, { timeout: 6000 }).catch(() => {});
+  {
+    const m = await page.evaluate(() => window.__mva.store.get().minimapManual);
+    const txt = await page.getByTestId("minimap-state").textContent();
+    check(
+      "미니맵 직접 지정(마우스로 끌어 저장) → 그 영역에서 룬 감지",
+      (await runeAlertOn()) && !!m && Math.abs(m.dx - 15) <= 3 && Math.abs(m.dy - 65) <= 3 && txt.includes("직접 지정"),
+      `${JSON.stringify(m)} / ${txt}`,
+    );
+  }
+  await page.evaluate(() => window.__mva.saveMinimapManual({ dx: 0, dy: 0 }, null));
+  // 해상도(맵) 변경 → 미니맵을 다시 찾는다
+  await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/fullscreen/06_real_window_1024x768_1026x800.png")]);
+  await page.waitForTimeout(3500);
+  {
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "진단 리포트 받기" }).click()]);
+    const zipPath = resolve(out, "diag_m3.zip");
+    await dl.saveAs(zipPath);
+    const { execFileSync } = await import("node:child_process");
+    const rep = JSON.parse(execFileSync("unzip", ["-p", zipPath, "report.json"]).toString());
+    const rl = rep.worker.runeLog;
+    const found = rl.filter((e) => e.type === "minimap" && e.text.startsWith("미니맵 찾음")).map((e) => e.text);
+    check("다른 해상도(1024×768)로 바뀌면 미니맵을 다시 찾음", found.length >= 2 && new Set(found.map((t) => t.split(" @")[0])).size >= 2, found.slice(-2).join(" / "));
+    const types = new Set(rl.map((e) => e.type));
+    check(
+      "진단 리포트에 룬 기록(미니맵·보임·상태·알림)과 룬 순간 미니맵 그림",
+      ["minimap", "seen", "event", "alert"].every((t) => types.has(t)) && rep.alertShots.some((a) => a.text === "룬이 생성되었습니다"),
+      `${[...types].join(",")} / 그림 ${rep.alertShots.filter((a) => a.text.includes("룬")).length}장`,
+    );
+  }
+  await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_rune.png") });
+
   // 새 버전 안내: 서버의 index.html 스크립트 이름이 바뀌면 안내 띠를 띄운다(자동 새로고침은 하지 않음)
   {
     await page.evaluate(() => window.__mva.checkUpdate());

@@ -75,12 +75,19 @@ export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame, boxes = true) 
   }
   box(L.content, "#9ca3af", "", [6, 4]);
   box(L.game, "#4ade80", `게임 영역 ${L.game.right - L.game.left}×${L.game.bottom - L.game.top}`, [], "bottom");
-  const mm = L.anchors.minimap;
-  box(
-    { left: mm.left ?? L.game.left, top: mm.top, right: mm.right ?? L.game.left + 200, bottom: mm.bottom },
-    "#22d3ee",
-    "미니맵 테두리",
-  );
+  // 미니맵: 룬 판정이 지금 보는 영역(자동은 하늘색, 직접 지정은 주황). 아직 없으면 처음 찾은 테두리.
+  const live = f.rune?.minimap;
+  if (live) box(live, f.rune!.source === "manual" ? "#f59e0b" : "#22d3ee", f.rune!.source === "manual" ? "미니맵(직접 지정)" : "미니맵");
+  else {
+    const mm = L.anchors.minimap;
+    box(
+      { left: mm.left ?? L.game.left, top: mm.top, right: mm.right ?? L.game.left + 200, bottom: mm.bottom },
+      "#22d3ee",
+      "미니맵 테두리",
+    );
+  }
+  for (const h of f.rune?.hits ?? [])
+    box({ left: h.cx - 6, top: h.cy - 6, right: h.cx + 7, bottom: h.cy + 7 }, h.ok ? "#ff3bf5" : "rgba(255,255,255,0.6)", h.ok ? "룬" : "", h.ok ? [] : [2, 2]);
   const sb = L.anchors.statusBars;
   box({ left: sb.left, top: sb.hpTop, right: sb.left + 190, bottom: sb.mpBottom }, "#f87171", "HP/MP");
   if (f.rois) {

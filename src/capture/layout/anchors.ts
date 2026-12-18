@@ -11,6 +11,8 @@ export interface MinimapFrame {
   bottom: number;
   left: number | null;
   right: number | null;
+  /** 미니맵을 못 찾아 보통 자리로 어림한 값(창 공유 프레임에서만) */
+  missing?: true;
 }
 
 const FRAME_GRAY = 228;

@@ -8,6 +8,8 @@ import type { Settings } from "../storage/settings";
 import type { DamageModel } from "../detectors/huntingStop/damage";
 import type { CalibrationResult } from "../detectors/huntingStop/calibrate";
 import type { HuntState } from "../detectors/huntingStop/stopMachine";
+import type { RuneState } from "../detectors/rune/runeMachine";
+import type { ManualMinimap, MinimapSource } from "../detectors/minimap/tracker";
 import type { DetectorStats } from "./DetectorScheduler";
 
 /** 메인 → Worker */
@@ -35,7 +37,43 @@ export type ToWorker =
   /** 데미지 스킨 보정값(null = 기본값) */
   | { t: "damageModel"; model: DamageModel | null }
   /** 데미지 스킨 보정 시작/취소. durationMs는 테스트용 */
-  | { t: "calibrate"; on: boolean; durationMs?: number };
+  | { t: "calibrate"; on: boolean; durationMs?: number }
+  /** 미니맵 직접 지정 영역(게임 영역 왼쪽 위 기준, null = 자동만) */
+  | { t: "minimapManual"; m: ManualMinimap | null }
+  /** 미니맵 직접 지정 화면: 게임 왼쪽 위(미니맵 탐색 범위) 그림을 달라 */
+  | { t: "minimapShot"; reqId: number };
+
+/** 룬 판정 상태(FR-5) */
+export interface RuneStatus {
+  state: RuneState;
+  /** 룬이 보인 뒤 지난 초(present) */
+  sinceSec: number | null;
+  /** 미니맵 영역을 어디서 얻었는지(auto 자동, manual 직접 지정, none 없음) */
+  minimap: MinimapSource;
+  /** 자동 탐지가 10초 넘게 실패 */
+  lost: boolean;
+  /** 직접 지정 영역이 저장돼 있는지 */
+  hasManual: boolean;
+}
+
+export interface RuneLogEntry {
+  wall: number;
+  atMs: number;
+  /** minimap: 미니맵 찾음·바뀜·잃음, seen: 룬 판정(처음 보임·근소 탈락), event: 상태 바뀜, alert: 알림, session */
+  type: "minimap" | "seen" | "near" | "event" | "alert" | "session";
+  state?: RuneState;
+  text?: string;
+  rect?: Rect;
+  /** 룬 중심과 보인 비율 등 */
+  hit?: { cx: number; cy: number; visible: number; outside: number; ringDark: number; reason?: string };
+}
+
+/** 디버그 오버레이용 미니맵·룬(프레임 좌표) */
+export interface DebugRune {
+  minimap: Rect | null;
+  source: MinimapSource;
+  hits: { cx: number; cy: number; ok: boolean }[];
+}
 
 /** 사냥 멈춤 판정 상태(FR-6) */
 export interface HuntStatus {
@@ -132,7 +170,6 @@ export interface StatusSnapshot {
   fps: number;
   layout: "none" | "ok" | "lost";
   game: Rect | null;
-  minimap: "준비 중";
   health: HealthIssue[];
   slow: boolean;
   latencyMs: number;
@@ -151,6 +188,8 @@ export interface StatusSnapshot {
   /** 사냥 멈춤 판정(세션 중이고 켜져 있을 때) */
   hunting: HuntStatus | null;
   calib: CalibStatus;
+  /** 룬 판정(세션 중이고 켜져 있을 때) */
+  rune: RuneStatus | null;
 }
 
 export interface DiagReport {
@@ -173,6 +212,9 @@ export interface DiagReport {
   /** 사냥 멈춤 판정 기록(1초 요약·상태 바뀜·알림). 30분 오탐 확인용 */
   huntLog: HuntLogEntry[];
   damageModel: DamageModel;
+  /** 미니맵·룬 판정 기록 */
+  runeLog: RuneLogEntry[];
+  minimapManual: ManualMinimap | null;
 }
 
 export interface BuffLogEntry {
@@ -190,10 +232,12 @@ export interface BuffLogEntry {
 export type FromWorker =
   | { t: "speech"; cmd: SpeechCommand }
   | { t: "status"; s: StatusSnapshot }
-  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null; cells: DebugCell[]; hunt: DebugHunt | null }
+  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null; cells: DebugCell[]; hunt: DebugHunt | null; rune: DebugRune | null }
   | { t: "cells"; reqId: number; cells: CellSample[] }
   | { t: "frame"; reqId: number; reason: string; blob: Blob | null; w: number; h: number }
   | { t: "diag"; reqId: number; diag: DiagReport }
   /** 데미지 스킨 보정 끝(성공이면 model을 저장해 둔다) */
   | { t: "calibrated"; result: CalibrationResult }
-  | { t: "log"; msg: string };
+  | { t: "log"; msg: string }
+  /** 미니맵 직접 지정 화면용 그림. dx·dy는 그림 왼쪽 위가 게임 영역 왼쪽 위에서 떨어진 거리 */
+  | { t: "minimapShot"; reqId: number; rgba: Uint8ClampedArray | null; w: number; h: number; dx: number; dy: number };

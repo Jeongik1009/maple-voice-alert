@@ -1,7 +1,7 @@
 import type { Controller, UiState } from "./controller";
 import { useStore } from "./store";
 import type { StatusSnapshot } from "../worker/protocol";
-import { READY, buffsOf, fmtRemain, huntText, remainText } from "./alertRows";
+import { READY, buffsOf, fmtRemain, huntText, remainText, runeText } from "./alertRows";
 import { CLASS_NAME } from "../detectors/buffbar/matcher";
 import { Icon } from "./icons";
 
@@ -90,6 +90,8 @@ export function StatusView({ c }: { c: Controller }) {
   const pending = (k: keyof typeof READY) => (READY[k] ? "—" : "준비 중");
   const remain = (k: keyof typeof READY) => (READY[k] ? (buffsOf(k, s).length ? remainText(k, s) : "—") : "준비 중");
   const hunt = st.sessionOn ? huntText(s?.hunting ?? null, st.settings.stopThresholdSec) : { text: "대기", tone: "" as const };
+  const rn = st.sessionOn ? runeText(s?.rune ?? null) : { text: "대기", tone: "" as const };
+  const tileTone = (t: string) => (t === "ok" ? "" : t === "bad" || t === "warn" ? t : "muted");
   // 쿠폰·비약 칸: 둘 중 먼저 끝나는 것
   const cp = [...(en.coupon ? buffsOf("coupon", s) : []), ...(en.potion ? buffsOf("potion", s) : [])].sort((a, b) => a.remainingSec - b.remainingSec)[0];
   return (
@@ -133,8 +135,8 @@ export function StatusView({ c }: { c: Controller }) {
         {(en.coupon || en.potion) && (
           <Tile label={cp ? CLASS_NAME[cp.cls].replace("재물 획득의 비약", "재획비").replace("경험치 ", "") : "쿠폰·비약"} value={cp ? fmtRemain(cp) : "—"} tone={cp ? "" : "muted"} />
         )}
-        {en.stop && <Tile label="사냥" value={hunt.text} tone={hunt.tone === "ok" ? "" : hunt.tone === "bad" || hunt.tone === "warn" ? hunt.tone : "muted"} />}
-        {en.rune && <Tile label="룬" value={READY.rune ? (s?.minimap ?? "—") : pending("rune")} tone="muted" />}
+        {en.stop && <Tile label="사냥" value={hunt.text} tone={tileTone(hunt.tone)} />}
+        {en.rune && <Tile label="룬" value={READY.rune ? rn.text.replace(" · 직접 지정", "") : pending("rune")} tone={tileTone(rn.tone)} />}
       </div>
 
       <div class="pip-actions">
