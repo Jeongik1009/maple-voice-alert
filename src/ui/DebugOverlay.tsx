@@ -3,15 +3,18 @@ import type { Rect } from "../core/image";
 import type { Controller, DebugFrame } from "./controller";
 
 /**
- * 디버그 오버레이(FR-11.3): 분석 중인 프레임 축소본 위에 게임 영역·앵커·ROI를 그린다.
+ * 화면 공유 미리보기 + 디버그 오버레이(FR-11.3): 분석 중인 프레임 축소본(1초에 한 장)을 보여 주고,
+ * boxes가 켜져 있으면 게임 영역·앵커·ROI를 그린다.
  * M1 이후에는 아이콘 칸·인식 숫자·룬 후보·데미지 픽셀 레이어를 여기에 더한다.
  */
-export function DebugOverlay({ c }: { c: Controller }) {
+export function DebugOverlay({ c, boxes }: { c: Controller; boxes: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const boxesRef = useRef(boxes);
+  boxesRef.current = boxes;
   useEffect(() => {
     c.onDebugFrame = (f) => {
       const cv = ref.current;
-      if (cv) drawOverlay(cv, f);
+      if (cv) drawOverlay(cv, f, boxesRef.current);
       f.bmp.close();
     };
     return () => {
@@ -21,7 +24,7 @@ export function DebugOverlay({ c }: { c: Controller }) {
   return <canvas ref={ref} class="overlay" data-testid="overlay" width={960} height={540} />;
 }
 
-export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame) {
+export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame, boxes = true) {
   cv.width = f.bmp.width;
   cv.height = f.bmp.height;
   const ctx = cv.getContext("2d")!;
@@ -47,6 +50,7 @@ export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame) {
     ctx.fillText(label, r.left * k + 4, Math.min(cv.height - 4, y));
     ctx.restore();
   };
+  if (!boxes) return;
   const L = f.layout;
   if (!L) {
     ctx.fillStyle = "rgba(0,0,0,0.6)";

@@ -24,6 +24,8 @@ describe("settings", () => {
     expect(s.ttsVolume).toBe(1);
     expect(s.ttsVoice).toBeNull();
     expect(s.pipFontScale).toBe(1);
+    expect(s.theme).toBe("light");
+    expect(Object.values(s.enabled).every((v) => v === true)).toBe(true);
   });
 
   it("저장한 값을 다음에 그대로 불러온다", () => {
@@ -48,5 +50,29 @@ describe("settings", () => {
     const kv = memKV();
     kv.setItem(STORAGE_KEY, "{oops");
     expect(loadSettings(kv)).toEqual(DEFAULT_SETTINGS);
+  });
+
+  it("테마와 알림별 켜기·끄기를 저장하고, 모르는 값은 기본값으로 되돌린다", () => {
+    const kv = memKV();
+    saveSettings(kv, { ...DEFAULT_SETTINGS, theme: "dark", enabled: { ...DEFAULT_SETTINGS.enabled, rune: false } });
+    const s = loadSettings(kv);
+    expect(s.theme).toBe("dark");
+    expect(s.enabled.rune).toBe(false);
+    expect(s.enabled.janus).toBe(true);
+
+    const bad = sanitize({ theme: "neon", enabled: { rune: "no", stop: false, hack: true } });
+    expect(bad.theme).toBe("light");
+    expect(bad.enabled.rune).toBe(true);
+    expect(bad.enabled.stop).toBe(false);
+    expect((bad.enabled as unknown as Record<string, unknown>).hack).toBeUndefined();
+  });
+
+  it("예전(v0.2) 저장값에 새 항목이 없어도 그대로 읽는다", () => {
+    const kv = memKV();
+    kv.setItem(STORAGE_KEY, JSON.stringify({ schemaVersion: 1, janusLeadSec: 12 }));
+    const s = loadSettings(kv);
+    expect(s.janusLeadSec).toBe(12);
+    expect(s.theme).toBe("light");
+    expect(s.enabled).toEqual(DEFAULT_SETTINGS.enabled);
   });
 });

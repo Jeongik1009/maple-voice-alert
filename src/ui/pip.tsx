@@ -2,6 +2,7 @@ import { render } from "preact";
 import type { Controller } from "./controller";
 import { StatusView } from "./StatusView";
 import css from "./style.css?inline";
+import { applyTheme } from "./theme";
 
 /**
  * 항상 위에 떠 있는 상태창(FR-9). Document Picture-in-Picture가 없으면 일반 팝업 창으로 대신한다.
@@ -12,8 +13,8 @@ export async function openPip(c: Controller): Promise<void> {
     c.pipWindow.focus();
     return;
   }
-  const width = Math.round(380 * c.store.get().settings.pipFontScale);
-  const height = Math.round(560 * c.store.get().settings.pipFontScale);
+  const width = Math.round(340 * c.store.get().settings.pipFontScale);
+  const height = Math.round(520 * c.store.get().settings.pipFontScale);
   let win: Window | null = null;
   if (window.documentPictureInPicture) {
     win = await window.documentPictureInPicture.requestWindow({ width, height });
@@ -26,7 +27,8 @@ export async function openPip(c: Controller): Promise<void> {
   const style = doc.createElement("style");
   style.textContent = css;
   doc.head.appendChild(style);
-  doc.body.className = "pip";
+  doc.body.className = "pip-body";
+  applyTheme(doc, c.store.get().settings.theme);
   doc.body.innerHTML = "";
   const root = doc.createElement("div");
   doc.body.appendChild(root);

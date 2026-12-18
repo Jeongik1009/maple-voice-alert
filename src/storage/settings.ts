@@ -16,9 +16,19 @@ export interface Settings {
   /** voiceURI. null이면 추천 목소리(자연스러운 SunHi 우선, src/alerts/voices.ts) */
   ttsVoice: string | null;
   pipFontScale: number;
+  /** 화면 테마. 기본은 밝은 베이지(SPEC FR-9). "system"은 Windows 설정을 따른다. */
+  theme: ThemeSetting;
+  /** 알림 종류별 켜기·끄기. 꺼진 알림은 인식·음성 모두 하지 않는다(M1~M4 인식기가 따른다). */
+  enabled: Record<AlertKind, boolean>;
 }
 
-export type NumericKey = Exclude<keyof Settings, "schemaVersion" | "ttsVoice">;
+export type ThemeSetting = "system" | "light" | "dark";
+export const THEMES: readonly ThemeSetting[] = ["system", "light", "dark"];
+
+export type AlertKind = "janus" | "fountain" | "coupon" | "potion" | "stop" | "rune" | "lie";
+export const ALERT_KINDS: readonly AlertKind[] = ["janus", "fountain", "coupon", "potion", "stop", "rune", "lie"];
+
+export type NumericKey = Exclude<keyof Settings, "schemaVersion" | "ttsVoice" | "theme" | "enabled">;
 
 export const DEFAULT_SETTINGS: Settings = {
   schemaVersion: 1,
@@ -36,6 +46,8 @@ export const DEFAULT_SETTINGS: Settings = {
   ttsVolume: 1.0,
   ttsVoice: null,
   pipFontScale: 1.0,
+  theme: "light",
+  enabled: { janus: true, fountain: true, coupon: true, potion: true, stop: true, rune: true, lie: true },
 };
 
 /** 화면에 보일 이름·단위·범위. 알림 시점 N의 상한은 599초(SPEC FR-4 권장). */
@@ -52,7 +64,7 @@ export const SETTING_META: Record<NumericKey, { label: string; unit: string; min
   muteMinutes: { label: "음소거 시간", unit: "분", min: 1, max: 60, step: 1 },
   ttsRate: { label: "음성 속도", unit: "배", min: 0.5, max: 2, step: 0.1 },
   ttsVolume: { label: "음성 볼륨", unit: "", min: 0, max: 1, step: 0.1 },
-  pipFontScale: { label: "PiP 글씨 배율", unit: "배", min: 0.75, max: 3, step: 0.25 },
+  pipFontScale: { label: "상태창 글씨 크기", unit: "배", min: 0.75, max: 3, step: 0.25 },
 };
 
 export const STORAGE_KEY = "mva.settings";
@@ -75,6 +87,10 @@ export function sanitize(raw: unknown): Settings {
     }
   }
   out.ttsVoice = typeof src.ttsVoice === "string" && src.ttsVoice ? src.ttsVoice : null;
+  out.theme = THEMES.includes(src.theme as ThemeSetting) ? (src.theme as ThemeSetting) : DEFAULT_SETTINGS.theme;
+  const en = (src.enabled && typeof src.enabled === "object" ? src.enabled : {}) as Record<string, unknown>;
+  out.enabled = { ...DEFAULT_SETTINGS.enabled };
+  for (const k of ALERT_KINDS) if (typeof en[k] === "boolean") out.enabled[k] = en[k];
   return out;
 }
 

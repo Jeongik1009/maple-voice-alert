@@ -103,6 +103,13 @@ try {
   await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_02.png") });
   await page.screenshot({ path: resolve(out, "page_running.png"), fullPage: true });
 
+  // 상태창(PiP). 헤드리스에는 Document PiP가 없어 팝업 창으로 열린다.
+  const [pip] = await Promise.all([ctx.waitForEvent("page"), page.getByRole("navigation", { name: "도구" }).getByRole("button", { name: "상태창 열기" }).click()]);
+  await pip.setViewportSize({ width: 340, height: 520 });
+  await pip.waitForSelector(".pip .hero-word");
+  check("상태창이 열리고 알리미 상태를 크게 표시", (await pip.locator(".hero-word").textContent()) === "감시 중", await pip.locator(".hero-word").textContent());
+  await pip.screenshot({ path: resolve(out, "pip_running.png") });
+
   // 제목 표시줄 31px + 테두리 1px을 붙인 이미지로 바뀌면 같은 게임 영역이 (1, 32)만큼 밀려야 한다.
   const want = JSON.stringify({ left: r1.left + 1, top: r1.top + 32, right: r1.right + 1, bottom: r1.bottom + 32 });
   await page.waitForFunction((w) => document.querySelector('[data-testid="game-rect"]')?.textContent === w, want, { timeout: 10000 }).catch(() => {});
@@ -121,6 +128,10 @@ try {
   await page.waitForFunction(() => window.__spoken.some((s) => s.text === "게임 화면이 멈췄습니다"), null, { timeout: 12000 }).catch(() => {});
   const dt = (Date.now() - t0) / 1000;
   check("화면 멈춤 → 10초 안에 '게임 화면이 멈췄습니다'", (await spoken()).includes("게임 화면이 멈췄습니다") && dt <= 10, `${dt.toFixed(1)}초`);
+  await page.waitForTimeout(700);
+  check("상태창 가운데에 경고가 크게 뜸", (await pip.locator(".pip.tone-p1 .hero-word").textContent().catch(() => "")) === "게임 화면이 멈췄습니다");
+  await pip.screenshot({ path: resolve(out, "pip_alert.png") });
+  await page.screenshot({ path: resolve(out, "page_alert.png") });
   await page.getByText("재생 계속").click();
   await page.waitForFunction(() => document.querySelector('[data-testid="health"]')?.textContent === "없음", null, { timeout: 8000 }).catch(() => {});
   check("재생 재개 → 경고 해제", (await page.getByTestId("health").textContent()) === "없음");
@@ -136,6 +147,15 @@ try {
   const banner = await page.locator(".banner.p1").first().textContent().catch(() => null);
   check("공유 끊김이 상태·배너에 표시됨", health === "shareEnded" && banner?.includes("화면 공유가 끊겼습니다"), `health=${health} banner=${banner}`);
   await page.screenshot({ path: resolve(out, "page.png"), fullPage: true });
+
+  // 다크 테마는 메인과 상태창에 같이 적용된다.
+  await page.getByRole("radio", { name: "다크" }).click();
+  await page.waitForTimeout(300);
+  const themes = [await page.evaluate(() => document.documentElement.dataset.theme), await pip.evaluate(() => document.documentElement.dataset.theme)];
+  check("다크 테마가 메인·상태창에 같이 적용", themes.every((t) => t === "dark"), themes.join(","));
+  await page.screenshot({ path: resolve(out, "page_dark.png"), fullPage: true });
+  await pip.screenshot({ path: resolve(out, "pip_dark.png") });
+  await page.getByRole("radio", { name: "라이트" }).click();
 
   // 4) 탭 숨김 중 Worker 주기: 다른 탭을 앞으로 가져와 20초 측정
   await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png")]);

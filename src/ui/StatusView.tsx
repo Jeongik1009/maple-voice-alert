@@ -1,8 +1,10 @@
-import type { Controller } from "./controller";
+import type { Controller, UiState } from "./controller";
 import { useStore } from "./store";
 import type { StatusSnapshot } from "../worker/protocol";
+import { READY } from "./alertRows";
+import { Icon } from "./icons";
 
-export const SESSION_TEXT = { idle: "정지", waiting: "대기 중", running: "판정 중" } as const;
+export const SESSION_TEXT = { idle: "정지", waiting: "대기 중", running: "감시 중" } as const;
 
 export function fmtMs(ms: number) {
   const s = Math.ceil(ms / 1000);
@@ -18,76 +20,133 @@ export function layoutText(s: StatusSnapshot | null) {
 
 export function sessionText(sessionOn: boolean, s: StatusSnapshot | null) {
   const t = sessionOn ? SESSION_TEXT[s?.session ?? "waiting"] : "정지";
-  return { text: t, cls: t === "판정 중" ? "ok" : t === "정지" ? "" : "warn" };
+  return { text: t, cls: t === "감시 중" ? "ok" : t === "정지" ? "" : "warn" };
 }
 
+/** 화면에 띄울 알림(P0~P3), 우선순위 순. 확인한 알림은 같은 우선순위 안에서 뒤로. */
+export function visibleAlerts(s: StatusSnapshot | null) {
+  return (s?.alerts ?? [])
+    .filter((a) => a.priority <= 3)
+    .sort((a, b) => a.priority - b.priority || Number(a.acked) - Number(b.acked));
+}
+
+const PRIORITY_LABEL = ["긴급", "확인 필요", "알림", "알림"];
+
 /**
- * 세션 상태와 활성 알림. PiP 창과 메인 화면이 같이 쓴다.
- * 스킬·버프 남은 시간 줄은 M1에서 채운다.
+ * 상태창 가운데 큰 칸. 지금 가장 중요한 것 하나만 크게 보여 준다.
+ * 활성 알림 > (M1부터) 가장 가까운 스킬·버프 남은 초 > 알리미 상태.
  */
+export interface Hero {
+  tone: "idle" | "ok" | "warn" | "p0" | "p1" | "p2" | "p3";
+  label: string;
+  /** 숫자(남은 초)면 아주 크게, 글자면 조금 작게 */
+  num?: number;
+  unit?: string;
+  word?: string;
+  caption: string;
+}
+
+export function heroOf(st: Pick<UiState, "sessionOn" | "status">): Hero {
+  const top = visibleAlerts(st.status)[0];
+  if (top) {
+    return {
+      tone: `p${top.priority}` as Hero["tone"],
+      label: PRIORITY_LABEL[top.priority] ?? "알림",
+      word: top.text,
+      caption: top.acked ? "확인함 · 해결되면 사라집니다" : "확인을 누르면 반복을 멈춥니다",
+    };
+  }
+  if (!st.sessionOn) return { tone: "idle", label: "알리미", word: "정지", caption: "메인 화면에서 사냥 시작을 누르세요" };
+  if (st.status?.session !== "running") return { tone: "warn", label: "알리미", word: "대기 중", caption: "게임 화면을 확인하고 있습니다" };
+  return { tone: "ok", label: "알리미", word: "감시 중", caption: "알림이 생기면 여기에 크게 표시합니다" };
+}
+
+function Tile({ label, value, tone = "" }: { label: string; value: string; tone?: string }) {
+  return (
+    <div class="tile">
+      <span class="tile-label">{label}</span>
+      <span class={`tile-value ${tone}`}>{value}</span>
+    </div>
+  );
+}
+
+/** PiP 상태창(FR-9). */
 export function StatusView({ c }: { c: Controller }) {
   const st = useStore(c.store);
   const s = st.status;
+  const hero = heroOf(st);
   const lay = layoutText(s);
-  const ses = sessionText(st.sessionOn, s);
-  const banners = (s?.alerts ?? []).filter((a) => a.priority <= 3);
+  const rest = visibleAlerts(s).slice(1);
   const muted = !!s && s.mutedForMs > 0;
+  const en = st.settings.enabled;
+  const pending = (k: keyof typeof READY) => (READY[k] ? "—" : "준비 중");
   return (
-    <div class="status" style={{ "--scale": String(st.settings.pipFontScale) }}>
-      {banners.map((a) => (
-        <div key={a.key} class={`banner p${a.priority}${a.acked ? " acked" : ""}`} role="alert">
+    <div class={`pip tone-${hero.tone}`} style={{ "--scale": String(st.settings.pipFontScale) }}>
+      <div class="pip-top">
+        <span class="eyebrow">사냥 알리미</span>
+        {muted && (
+          <span class="pip-muted">
+            <Icon name="mute" size={14} /> {fmtMs(s.mutedForMs)}
+          </span>
+        )}
+        <button class="icon-btn" aria-label="상태창 닫기" onClick={() => c.pipWindow?.close()}>
+          <Icon name="x" />
+        </button>
+      </div>
+
+      <div class="hero" role={hero.tone.startsWith("p") ? "alert" : "status"}>
+        <div class="hero-label">{hero.label}</div>
+        {hero.num !== undefined ? (
+          <div class="hero-num">
+            {hero.num}
+            <span class="hero-unit">{hero.unit}</span>
+          </div>
+        ) : (
+          <div class="hero-word">{hero.word}</div>
+        )}
+        <div class="hero-caption">{hero.caption}</div>
+      </div>
+
+      {rest.map((a) => (
+        <div key={a.key} class={`mini-alert p${a.priority}`}>
           {a.text}
-          {a.acked && <small>확인함</small>}
         </div>
       ))}
-      <div class="line">
-        <span class="label">세션</span>
-        <span class={`val ${ses.cls}`}>{ses.text}</span>
+
+      <div class="tiles">
+        <Tile label="게임 화면" value={lay.text} tone={lay.cls} />
+        {/* 남은 시간·상태가 있는 것만 칸으로 둔다. 사냥 멈춤·거짓말 탐지기는 생기면 가운데 큰 칸에 뜬다. */}
+        {en.janus && <Tile label="솔 야누스" value={pending("janus")} tone="muted" />}
+        {en.fountain && <Tile label="에르다 파운틴" value={pending("fountain")} tone="muted" />}
+        {(en.coupon || en.potion) && <Tile label="쿠폰·비약" value={pending("coupon")} tone="muted" />}
+        {en.rune && <Tile label="룬" value={READY.rune ? (s?.minimap ?? "—") : pending("rune")} tone="muted" />}
       </div>
-      <div class="line">
-        <span class="label">게임 화면</span>
-        <span class={`val ${lay.cls}`}>{lay.text}</span>
-      </div>
-      <div class="line">
-        <span class="label">솔 야누스</span>
-        <span class="val muted">—</span>
-      </div>
-      <div class="line">
-        <span class="label">에르다 파운틴</span>
-        <span class="val muted">—</span>
-      </div>
-      <div class="line">
-        <span class="label">버프·쿠폰</span>
-        <span class="val muted">다음 단계에서 표시</span>
-      </div>
-      <div class="line">
-        <span class="label">미니맵</span>
-        <span class="val muted">{s?.minimap ?? "준비 중"}</span>
-      </div>
-      {muted && (
-        <div class="line">
-          <span class="label">음소거</span>
-          <span class="val warn">{fmtMs(s.mutedForMs)} 남음</span>
-        </div>
-      )}
-      <div class="buttons">
+
+      <div class="pip-actions">
         <button onClick={() => c.ack()} title="지금 반복 중인 알림을 멈춥니다">
+          <Icon name="check" size={15} />
           확인
         </button>
         {muted ? (
-          <button onClick={() => c.unmute()}>음소거 해제</button>
+          <button onClick={() => c.unmute()}>
+            <Icon name="volume" size={15} />
+            소리 켜기
+          </button>
         ) : (
           <button onClick={() => c.mute()} title="사냥 멈춤·룬·스킬·버프 음성을 잠시 끕니다">
+            <Icon name="mute" size={15} />
             음소거
           </button>
         )}
         <button class="danger" onClick={() => c.stopSession()} disabled={!st.sessionOn}>
+          <Icon name="stop" size={15} />
           정지
         </button>
       </div>
+
       {s && st.sessionOn && (
-        <div class="debug">
-          분석 {s.tick.avgMs}ms 간격 · {s.fps}fps · 지연 {s.latencyMs}ms
+        <div class="pip-debug">
+          분석 {s.tick.avgMs}ms · {s.fps}fps · 지연 {s.latencyMs}ms
           {s.slow ? " · 처리 지연" : ""}
           {s.hidden ? ` · 탭 숨김 ${fmtMs(s.hiddenForMs)}` : ""}
         </div>

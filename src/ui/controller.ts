@@ -4,7 +4,7 @@ import { startImageReplay, startVideoReplay, type ReplaySource } from "../captur
 import { Speaker } from "../alerts/speaker";
 import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
-import { loadSettings, saveSettings, type Settings } from "../storage/settings";
+import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../storage/settings";
 import { makeZip, type ZipEntry } from "../storage/zip";
 import type { DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
 import { createStore } from "./store";
@@ -120,6 +120,8 @@ export class Controller {
     this.src = src;
     const { mode, disconnect } = connectSource(src, (m, tr) => this.post(m as ToWorker, tr));
     this.disconnect = disconnect;
+    // 공유 중에는 화면 공유 칸에 1초에 한 장 미리보기를 보여 준다(≤960px, 가벼움).
+    this.post({ t: "debug", on: true });
     const warning =
       src.kind === "display" && !isWindowSurface(src)
         ? "전체 화면을 공유했습니다. PiP 창이 게임을 가릴 수 있으니 '창' 탭에서 메이플 창만 공유해 주세요."
@@ -134,6 +136,7 @@ export class Controller {
     this.disconnect?.();
     this.disconnect = null;
     if (this.src) {
+      this.post({ t: "debug", on: false });
       const s = this.src;
       this.src = null;
       s.stop();
@@ -217,9 +220,15 @@ export class Controller {
     this.post({ t: "recalibrate" });
   }
 
+  /** 미리보기 위에 게임 영역·ROI 상자를 그릴지(미리보기 자체는 공유 중이면 항상 보인다). */
   setDebug(on: boolean) {
-    this.post({ t: "debug", on });
     this.store.set({ debug: on });
+  }
+
+  /** 알림 설정을 처음 값으로. 화면 테마와 고른 목소리는 그대로 둔다. */
+  resetSettings() {
+    const { theme, ttsVoice } = this.store.get().settings;
+    this.updateSettings({ ...DEFAULT_SETTINGS, enabled: { ...DEFAULT_SETTINGS.enabled }, theme, ttsVoice });
   }
 
   // ---------- 프레임·진단 ----------
@@ -270,7 +279,7 @@ export class Controller {
     const diag = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M0",
+      app: "maple-voice-alert M0 (ui v0.3)",
       userAgent: navigator.userAgent,
       devicePixelRatio: window.devicePixelRatio,
       screen: { w: screen.width, h: screen.height },

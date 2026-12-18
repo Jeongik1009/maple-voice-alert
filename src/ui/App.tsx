@@ -1,27 +1,30 @@
 import { useEffect, useState } from "preact/hooks";
-import { SETTING_META, type NumericKey } from "../storage/settings";
+import { SETTING_META, type NumericKey, type ThemeSetting } from "../storage/settings";
+import { BUFF_ROWS, rowStatus, SKILL_ROWS, WATCH_ROWS, type AlertRow } from "./alertRows";
 import type { Controller } from "./controller";
 import { DebugOverlay } from "./DebugOverlay";
+import { Icon, type IconName } from "./icons";
 import { openPip } from "./pip";
-import { layoutText, sessionText, StatusView } from "./StatusView";
+import { fmtMs, layoutText, sessionText, visibleAlerts } from "./StatusView";
 import { useStore } from "./store";
+import { applyTheme, onSystemThemeChange } from "./theme";
 
-/** 큰 −/+ 버튼이 달린 숫자 칸. 손으로 입력해도 되고 버튼으로 바꿔도 된다. */
-function Stepper({ c, k }: { c: Controller; k: NumericKey }) {
+// ---------------------------------------------------------------- 작은 부품
+
+/** −/+ 버튼이 달린 숫자 칸. 손으로 입력해도 된다. */
+function NumField({ c, k, after, label }: { c: Controller; k: NumericKey; after?: string; label?: string }) {
   const v = useStore(c.store).settings[k];
   const m = SETTING_META[k];
   const set = (x: number) => c.updateSettings({ [k]: Math.round(x / m.step) * m.step });
-  const id = `set-${k}`;
   return (
-    <div class="field">
-      <label for={id}>{m.label}</label>
-      <div class="stepper">
+    <span class="numfield">
+      <span class="num">
         <button type="button" aria-label={`${m.label} 줄이기`} disabled={v <= m.min} onClick={() => set(v - m.step)}>
-          −
+          <Icon name="minus" size={14} />
         </button>
         <input
-          id={id}
           type="number"
+          aria-label={label ?? m.label}
           inputMode="decimal"
           min={m.min}
           max={m.max}
@@ -30,62 +33,462 @@ function Stepper({ c, k }: { c: Controller; k: NumericKey }) {
           onChange={(e) => c.updateSettings({ [k]: Number((e.target as HTMLInputElement).value) })}
         />
         <button type="button" aria-label={`${m.label} 늘리기`} disabled={v >= m.max} onClick={() => set(v + m.step)}>
-          +
+          <Icon name="plus" size={14} />
         </button>
-        <span class="unit">{m.unit}</span>
-      </div>
+      </span>
+      {(after ?? m.unit) && <span class="after">{after ?? m.unit}</span>}
+    </span>
+  );
+}
+
+function Toggle({ on, label, onChange }: { on: boolean; label: string; onChange: (v: boolean) => void }) {
+  return (
+    <label class="toggle">
+      <input type="checkbox" role="switch" aria-label={label} checked={on} onChange={(e) => onChange((e.target as HTMLInputElement).checked)} />
+      <span>{on ? "켜짐" : "꺼짐"}</span>
+    </label>
+  );
+}
+
+function Tip({ text }: { text: string }) {
+  return (
+    <span class="tip" title={text} aria-label={text} role="img">
+      <Icon name="info" size={14} />
+    </span>
+  );
+}
+
+function ToolButton({ icon, children, onClick, disabled }: { icon: IconName; children: string; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button class="outline" onClick={onClick} disabled={disabled}>
+      <Icon name={icon} size={15} />
+      {children}
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------- 머리말
+
+const THEME_OPTS: { v: ThemeSetting; label: string; icon: IconName }[] = [
+  { v: "system", label: "시스템", icon: "monitor" },
+  { v: "light", label: "라이트", icon: "sun" },
+  { v: "dark", label: "다크", icon: "moon" },
+];
+
+function ThemeSwitch({ c }: { c: Controller }) {
+  const theme = useStore(c.store).settings.theme;
+  return (
+    <div class="segmented" role="radiogroup" aria-label="화면 테마">
+      {THEME_OPTS.map((o) => (
+        <button key={o.v} role="radio" aria-checked={theme === o.v} class={theme === o.v ? "on" : ""} onClick={() => c.updateSettings({ theme: o.v })}>
+          <Icon name={o.icon} size={14} />
+          {o.label}
+        </button>
+      ))}
     </div>
   );
 }
 
-const GROUPS: { title: string; keys: NumericKey[] }[] = [
-  { title: "스킬·버프 알림", keys: ["janusLeadSec", "fountainLeadSec", "couponLeadSec", "potionLeadSec", "clusterWindowSec"] },
-  { title: "사냥 멈춤·룬·거짓말 탐지기", keys: ["stopThresholdSec", "stopRepeatSec", "runeRepeatSec", "lieRepeatSec", "muteMinutes"] },
-];
-
-function SettingsCard({ c }: { c: Controller }) {
+function Masthead({ c, onPip }: { c: Controller; onPip: () => void }) {
   const st = useStore(c.store);
+  const showGuide = () => {
+    const el = document.getElementById("guide") as HTMLDetailsElement | null;
+    if (!el) return;
+    el.open = true;
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  const reset = () => {
+    if (confirm("알림 설정을 처음 값으로 되돌릴까요? (화면 테마와 목소리는 그대로 둡니다)")) c.resetSettings();
+  };
   return (
-    <section class="card" aria-labelledby="settings-title">
-      <h2 id="settings-title">알림 설정</h2>
-      <p class="sub">바꾸면 바로 저장되고, 다음에도 그대로 씁니다.</p>
-      {GROUPS.map((g) => (
-        <div class="group" role="group" aria-label={g.title} key={g.title}>
-          <h3>{g.title}</h3>
-          {g.keys.map((k) => (
-            <Stepper key={k} c={c} k={k} />
+    <header class="masthead">
+      <div class="brand">
+        <div class="eyebrow">MAPLE HUNT ALERT</div>
+        <h1>메이플 사냥 알리미</h1>
+        <p>스킬·버프 종료, 룬, 사냥 멈춤을 음성과 상태창으로 알려 드립니다.</p>
+      </div>
+      <div class="masthead-side">
+        <ThemeSwitch c={c} />
+        <nav class="toolbar" aria-label="도구">
+          <ToolButton icon="pip" onClick={onPip}>
+            {st.pipOpen ? "상태창 열림" : "상태창 열기"}
+          </ToolButton>
+          <ToolButton icon="help" onClick={showGuide}>
+            사용 가이드
+          </ToolButton>
+          <ToolButton icon="download" onClick={() => c.downloadDiagnostics()}>
+            진단 리포트
+          </ToolButton>
+          <ToolButton icon="reset" onClick={reset}>
+            설정 초기화
+          </ToolButton>
+        </nav>
+      </div>
+    </header>
+  );
+}
+
+// ---------------------------------------------------------------- 사냥(세션) 막대
+
+function StateItem({ label, text, tone }: { label: string; text: string; tone: string }) {
+  return (
+    <div class="state-item">
+      <span class="state-label">{label}</span>
+      <span class={`state-value ${tone}`}>
+        <span class="dot" />
+        {text}
+      </span>
+    </div>
+  );
+}
+
+function SessionBar({ c, onPip }: { c: Controller; onPip: () => void }) {
+  const st = useStore(c.store);
+  const s = st.status;
+  const lay = layoutText(s);
+  const ses = sessionText(st.sessionOn, s);
+  const alerts = visibleAlerts(s);
+  const muted = !!s && s.mutedForMs > 0;
+  const shared = !!st.source;
+  const step = !shared ? 1 : !st.sessionOn ? 2 : !st.pipOpen ? 3 : 0;
+  const flow: [string, boolean][] = [
+    ["화면 공유", shared],
+    ["사냥 시작", st.sessionOn],
+    ["상태창 열기", st.pipOpen],
+  ];
+  return (
+    <section class="panel session" aria-label="사냥">
+      <div class="session-row">
+        <div class="states">
+          <StateItem label="화면 공유" text={shared ? "공유 중" : "안 함"} tone={shared ? "ok" : "bad"} />
+          <StateItem label="게임 화면" text={lay.text} tone={lay.cls} />
+          <StateItem label="알리미" text={ses.text} tone={ses.cls} />
+          {muted && <StateItem label="음소거" text={`${fmtMs(s.mutedForMs)} 남음`} tone="warn" />}
+        </div>
+        <div class="session-actions">
+          {st.sessionOn ? (
+            <>
+              <button onClick={() => c.ack()} title="지금 반복 중인 알림을 멈춥니다">
+                <Icon name="check" size={15} />
+                확인
+              </button>
+              {muted ? (
+                <button onClick={() => c.unmute()}>
+                  <Icon name="volume" size={15} />
+                  소리 켜기
+                </button>
+              ) : (
+                <button onClick={() => c.mute()} title={`사냥 멈춤·룬·스킬·버프 음성을 ${st.settings.muteMinutes}분 동안 끕니다`}>
+                  <Icon name="mute" size={15} />
+                  음소거
+                </button>
+              )}
+              <button class="danger" onClick={() => c.stopSession()}>
+                <Icon name="stop" size={15} />
+                정지
+              </button>
+            </>
+          ) : (
+            <button class="primary lg" data-testid="start" onClick={() => c.startSession()}>
+              <Icon name="play" size={15} />
+              사냥 시작
+            </button>
+          )}
+        </div>
+      </div>
+
+      {alerts.length > 0 && (
+        <div class="banners">
+          {alerts.map((a) => (
+            <div key={a.key} class={`banner p${a.priority}${a.acked ? " acked" : ""}`} role="alert">
+              <Icon name="alert" size={16} />
+              <span>{a.text}</span>
+              {a.acked && <small>확인함</small>}
+            </div>
           ))}
         </div>
-      ))}
-      <div class="group" role="group" aria-label="목소리·글씨">
-        <h3>목소리·글씨</h3>
-        <div class="voice-row">
-          <select
-            aria-label="목소리"
-            value={st.settings.ttsVoice ?? ""}
-            onChange={(e) => {
-              const v = (e.target as HTMLSelectElement).value || null;
-              c.updateSettings({ ttsVoice: v });
-              c.previewVoice(v);
-            }}
-          >
-            <option value="">추천 목소리(자동)</option>
-            {st.voices.map((v) => (
-              <option key={v.uri} value={v.uri}>
-                {v.name}
-              </option>
-            ))}
-          </select>
-          <button type="button" onClick={() => c.previewVoice(st.settings.ttsVoice)}>
-            들어 보기
-          </button>
+      )}
+
+      {step !== 0 && (
+        <ol class="flow" aria-label="시작 순서">
+          {flow.map(([t, done], i) => (
+            <li key={t} class={done ? "done" : step === i + 1 ? "current" : ""}>
+              <span class="flow-num">{done ? <Icon name="check" size={12} /> : i + 1}</span>
+              {i === 2 && step === 3 ? (
+                <button class="link" onClick={onPip}>
+                  {t}
+                </button>
+              ) : (
+                t
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- 알림 표
+
+function AlertTable({ c, title, tip, rows, badge, remain = true, footer }: {
+  c: Controller;
+  title: string;
+  tip: string;
+  rows: AlertRow[];
+  badge?: string;
+  remain?: boolean;
+  footer?: preact.ComponentChildren;
+}) {
+  const st = useStore(c.store);
+  const s = st.settings;
+  return (
+    <div class="block">
+      <div class="block-head">
+        <h3>{title}</h3>
+        {badge && <span class="badge">{badge}</span>}
+        <Tip text={tip} />
+      </div>
+      <div class="table-wrap">
+        <table class="rows">
+          <thead>
+            <tr>
+              <th class="c-use">사용</th>
+              <th>항목</th>
+              <th>알림 기준</th>
+              <th class="c-state">상태</th>
+              {remain && <th class="c-remain">남은 시간</th>}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => {
+              const on = s.enabled[r.kind];
+              const stt = rowStatus(r.kind, s, st.sessionOn, st.status);
+              return (
+                <tr key={r.kind} class={on ? "" : "off"}>
+                  <td class="c-use">
+                    <Toggle on={on} label={`${r.name} 알림`} onChange={(v) => c.updateSettings({ enabled: { ...s.enabled, [r.kind]: v } })} />
+                  </td>
+                  <td>
+                    <div class="item">
+                      <span class={`mark k-${r.kind}`} aria-hidden="true">
+                        {r.mark}
+                      </span>
+                      <span>
+                        <span class="item-name">{r.name}</span>
+                        <span class="item-sub">{r.sub}</span>
+                      </span>
+                    </div>
+                  </td>
+                  <td>
+                    <div class="params">
+                      {r.params.map((p) => (
+                        <NumField key={p.k} c={c} k={p.k} after={p.after} />
+                      ))}
+                    </div>
+                  </td>
+                  <td class="c-state">
+                    <span class={`chip ${stt.tone}`} title={stt.title}>
+                      {stt.text}
+                    </span>
+                  </td>
+                  {remain && <td class="c-remain mono">--</td>}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+      {footer && <div class="block-foot">{footer}</div>}
+    </div>
+  );
+}
+
+function AlertsPanel({ c }: { c: Controller }) {
+  return (
+    <section class="panel" aria-labelledby="alerts-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="alerts-title">알림</h2>
+          <p class="panel-sub">바꾸면 바로 저장되고, 다음에도 그대로 씁니다.</p>
         </div>
-        <p class="hint">"자연스러움" 목소리는 인터넷이 필요합니다. 연결이 끊기면 기본 목소리로 대신 말합니다.</p>
-        <Stepper c={c} k="ttsRate" />
-        <Stepper c={c} k="ttsVolume" />
-        <Stepper c={c} k="pipFontScale" />
+      </div>
+      <AlertTable
+        c={c}
+        title="스킬 알림"
+        tip="버프창의 남은 시간을 읽어, 끝나기 몇 초 전에 알려 줍니다."
+        rows={SKILL_ROWS}
+      />
+      <AlertTable
+        c={c}
+        title="버프 알림"
+        tip="경험치 쿠폰과 재물 획득 비약이 끝나기 전에 알려 줍니다."
+        rows={BUFF_ROWS}
+        footer={
+          <>
+            여러 버프가
+            <NumField c={c} k="clusterWindowSec" after="초" />
+            안에 함께 끝나면 한 번에 묶어서 알려 줍니다.
+          </>
+        }
+      />
+      <AlertTable
+        c={c}
+        title="사냥 감시"
+        tip="경고가 해결될 때까지 정한 간격으로 반복해서 알려 줍니다. 거짓말 탐지기는 알림만 하고 풀지 않습니다."
+        rows={WATCH_ROWS}
+        remain={false}
+      />
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- 화면 공유
+
+function ScreenPanel({ c }: { c: Controller }) {
+  const st = useStore(c.store);
+  const s = st.status;
+  const src = st.source;
+  const parts: string[] = [];
+  if (src) {
+    parts.push(`공유 중${src.kind === "replay" ? "(재생)" : ""}${src.mode === "fallback" ? " · 대체 경로" : ""}`);
+    if (s?.frameSize) parts.push(`${s.frameSize.w}×${s.frameSize.h}`);
+    if (s?.game) parts.push(`게임 영역 ${s.game.right - s.game.left}×${s.game.bottom - s.game.top}`);
+  }
+  return (
+    <section class="panel" aria-labelledby="screen-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="screen-title">
+            화면 공유 <Tip text="공유 창의 '창' 탭에서 MapleStory를 고르세요. 화면은 이 PC 밖으로 나가지 않습니다." />
+          </h2>
+          <p class="panel-sub" data-testid="source-label">
+            {src ? parts.join(" · ") : "아직 공유 안 함 · 캡처 대기"}
+          </p>
+        </div>
+        <div class="head-actions">
+          <label class="check">
+            <input type="checkbox" data-testid="debug" checked={st.debug} onChange={(e) => c.setDebug((e.target as HTMLInputElement).checked)} />
+            인식 영역 표시
+          </label>
+          {src && (
+            <>
+              <button onClick={() => c.startShare()}>다른 창</button>
+              <button onClick={() => c.stopSource()}>공유 끝내기</button>
+            </>
+          )}
+        </div>
+      </div>
+      <div class="stage">
+        {src ? (
+          <DebugOverlay c={c} boxes={st.debug} />
+        ) : (
+          <div class="stage-empty">
+            <button class="primary lg" onClick={() => c.startShare()}>
+              <Icon name="share" size={16} />
+              화면 공유 시작
+            </button>
+            <p>'창' 탭에서 MapleStory를 고르세요</p>
+          </div>
+        )}
+      </div>
+      {src?.warning && <div class="notice">{src.warning}</div>}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- 목소리·상태창
+
+function VoicePanel({ c }: { c: Controller }) {
+  const st = useStore(c.store);
+  return (
+    <section class="panel" aria-labelledby="voice-title">
+      <div class="panel-head">
+        <div>
+          <h2 id="voice-title">목소리 · 상태창</h2>
+          <p class="panel-sub">"자연스러움" 목소리는 인터넷이 필요합니다. 연결이 끊기면 기본 목소리로 대신 말합니다.</p>
+        </div>
+      </div>
+      <div class="form-grid">
+        <div class="form-row wide">
+          <span class="form-label">목소리</span>
+          <div class="voice">
+            <select
+              aria-label="목소리"
+              value={st.settings.ttsVoice ?? ""}
+              onChange={(e) => {
+                const v = (e.target as HTMLSelectElement).value || null;
+                c.updateSettings({ ttsVoice: v });
+                c.previewVoice(v);
+              }}
+            >
+              <option value="">추천 목소리(자동)</option>
+              {st.voices.map((v) => (
+                <option key={v.uri} value={v.uri}>
+                  {v.name}
+                </option>
+              ))}
+            </select>
+            <button onClick={() => c.previewVoice(st.settings.ttsVoice)}>
+              <Icon name="volume" size={15} />
+              들어 보기
+            </button>
+          </div>
+        </div>
+        {(["ttsRate", "ttsVolume", "muteMinutes", "pipFontScale"] as NumericKey[]).map((k) => (
+          <div class="form-row" key={k}>
+            <span class="form-label">{SETTING_META[k].label}</span>
+            <NumField c={c} k={k} />
+          </div>
+        ))}
       </div>
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- 접는 영역
+
+function Guide() {
+  return (
+    <details class="fold" id="guide">
+      <summary>사용 가이드</summary>
+      <div class="fold-body guide">
+        <div>
+          <h4>매번</h4>
+          <ol>
+            <li>
+              <b>사냥 시작</b>을 누르고, 공유 창의 <b>"창"</b> 탭에서 <b>MapleStory</b>를 고릅니다.
+            </li>
+            <li>"알리미를 시작합니다"가 들리면 준비 완료입니다.</li>
+            <li>
+              <b>상태창 열기</b>로 작은 창을 게임 옆에 띄웁니다. 이 탭은 뒤로 보내도 됩니다.
+            </li>
+          </ol>
+        </div>
+        <div>
+          <h4>처음 한 번: Edge 설정</h4>
+          <ol>
+            <li>
+              주소창에 <code>edge://settings/system</code>을 입력합니다.
+            </li>
+            <li>
+              <b>효율 모드</b>를 끕니다.
+            </li>
+            <li>
+              "이러한 사이트를 절전 모드로 전환하지 않음"에 <b>이 사이트 주소</b>를 추가합니다.
+            </li>
+          </ol>
+        </div>
+        <div>
+          <h4>알아 둘 것</h4>
+          <ul>
+            <li>메이플 창을 최소화하면 화면을 읽을 수 없습니다. 다른 창 뒤에 두는 것은 괜찮습니다.</li>
+            <li>게임 화면은 이 PC 밖으로 나가지 않습니다.</li>
+            <li>스킬·버프·룬·사냥 멈춤 인식은 단계별로 추가되고 있습니다. "준비 중" 표시는 아직 인식하지 않는다는 뜻입니다.</li>
+          </ul>
+        </div>
+      </div>
+    </details>
   );
 }
 
@@ -107,14 +510,14 @@ function ReplayPanel({ c }: { c: Controller }) {
           accept="image/*,video/*"
           onChange={(e) => c.startReplay([...((e.target as HTMLInputElement).files ?? [])], hold)}
         />
-        <label>
-          이미지당{" "}
+        <label class="inline">
+          이미지당
           <input
             type="number"
+            class="small"
             min={1}
             max={60}
             value={hold}
-            style={{ width: "64px" }}
             onChange={(e) => setHold(Number((e.target as HTMLInputElement).value))}
           />
           초
@@ -129,29 +532,23 @@ function ReplayPanel({ c }: { c: Controller }) {
 
 function Diagnostics({ c }: { c: Controller }) {
   const st = useStore(c.store);
+  const s = st.status;
   return (
     <details class="fold">
       <summary>점검·진단</summary>
-      <div class="body">
-        <div class="row">
-          <label class="check">
-            <input type="checkbox" data-testid="debug" checked={st.debug} onChange={(e) => c.setDebug((e.target as HTMLInputElement).checked)} />
-            인식 영역 보기
-          </label>
-          <button onClick={() => c.recalibrate()}>게임 화면 다시 찾기</button>
+      <div class="fold-body">
+        <div class="kv" data-testid="diag">
+          <span>프레임 크기</span>
+          <span>{s?.frameSize ? `${s.frameSize.w}×${s.frameSize.h}` : "—"}</span>
+          <span>게임 영역</span>
+          <span data-testid="game-rect">{s?.game ? JSON.stringify(s.game) : "—"}</span>
+          <span>경고</span>
+          <span data-testid="health">{s ? s.health.join(", ") || "없음" : "—"}</span>
+          <span>분석</span>
+          <span>{s ? `${s.tick.avgMs}ms 간격 · ${s.fps}fps · 지연 ${s.latencyMs}ms` : "—"}</span>
         </div>
-        {st.debug && <DebugOverlay c={c} />}
-        {st.status && (
-          <div class="kv" data-testid="diag">
-            <span>프레임 크기</span>
-            <span>{st.status.frameSize ? `${st.status.frameSize.w}×${st.status.frameSize.h}` : "—"}</span>
-            <span>게임 영역</span>
-            <span data-testid="game-rect">{st.status.game ? JSON.stringify(st.status.game) : "—"}</span>
-            <span>경고</span>
-            <span data-testid="health">{st.status.health.join(", ") || "없음"}</span>
-          </div>
-        )}
-        <div class="row" style={{ marginTop: "14px" }}>
+        <div class="row">
+          <button onClick={() => c.recalibrate()}>게임 화면 다시 찾기</button>
           <button onClick={() => c.saveCurrentFrame()}>현재 화면 저장</button>
           <button onClick={() => c.downloadFrames()} disabled={st.savedFrames === 0}>
             저장한 화면 받기({st.savedFrames}장)
@@ -159,7 +556,8 @@ function Diagnostics({ c }: { c: Controller }) {
           <button class="ghost" onClick={() => c.clearSavedFrames()} disabled={st.savedFrames === 0}>
             모두 지우기
           </button>
-          <button class="primary" onClick={() => c.downloadDiagnostics()}>
+          <button onClick={() => c.downloadDiagnostics()}>
+            <Icon name="download" size={15} />
             진단 리포트 받기
           </button>
         </div>
@@ -181,127 +579,41 @@ function Toast({ c }: { c: Controller }) {
   return (
     <div class="toast" role="status" data-testid="message">
       <span>{msg}</span>
-      <button onClick={() => c.store.set({ message: null })}>닫기</button>
+      <button aria-label="닫기" onClick={() => c.store.set({ message: null })}>
+        <Icon name="x" size={15} />
+      </button>
     </div>
   );
 }
 
+// ---------------------------------------------------------------- 페이지
+
 export function App({ c }: { c: Controller }) {
   const st = useStore(c.store);
-  const [pipErr, setPipErr] = useState<string | null>(null);
-  const shared = !!st.source;
-  const ses = sessionText(st.sessionOn, st.status);
-  const lay = layoutText(st.status);
-  // 지금 할 단계만 강조한다.
-  const current = !shared ? 1 : !st.sessionOn ? 2 : !st.pipOpen ? 3 : 0;
-  const stepClass = (n: number, done: boolean) => `step${done ? " done" : ""}${current === n ? " current" : ""}`;
+  const theme = st.settings.theme;
+  useEffect(() => {
+    const apply = () => {
+      applyTheme(document, theme);
+      if (c.pipWindow && !c.pipWindow.closed) applyTheme(c.pipWindow.document, theme);
+    };
+    apply();
+    return onSystemThemeChange(apply);
+  }, [theme, st.pipOpen]);
+
+  const pip = () => {
+    openPip(c).catch((e: Error) => c.store.set({ message: e.message }));
+  };
   return (
     <>
-      <header class="top">
-        <div class="inner">
-          <h1>메이플 사냥 음성 알리미</h1>
-          <div class="pills">
-            <span class={`pill ${lay.cls}`}>
-              <span class="dot" />
-              게임 화면 {lay.text}
-            </span>
-            <span class={`pill ${ses.cls}`}>
-              <span class="dot" />
-              {ses.text}
-            </span>
-          </div>
-        </div>
-      </header>
-      <main>
-        <p class="lead">메이플 창을 공유하면 화면을 읽어 음성과 상태창으로 알려 드립니다. 게임에는 아무 입력도 보내지 않습니다.</p>
-
-        <div class="steps">
-          <section class={stepClass(1, shared)}>
-            <div class="num">{shared ? "✓" : "1"}</div>
-            <h3>메이플 창 공유</h3>
-            <p class="help">
-              공유 창의 <b>"창"</b> 탭에서 <b>MapleStory</b>를 고르세요.
-            </p>
-            <div class="actions">
-              <button class={current === 1 ? "primary" : ""} onClick={() => c.startShare()}>
-                {st.source?.kind === "display" ? "다른 창으로" : "창 공유하기"}
-              </button>
-              {shared && (
-                <button class="ghost" onClick={() => c.stopSource()}>
-                  공유 끝내기
-                </button>
-              )}
-            </div>
-            <div class="state" data-testid="source-label">
-              {st.source ? `공유 중${st.source.kind === "replay" ? "(재생)" : ""}${st.source.mode === "fallback" ? " · 대체 경로" : ""}` : "아직 공유 안 함"}
-            </div>
-            {st.source?.warning && <div class="notice">{st.source.warning}</div>}
-          </section>
-
-          <section class={stepClass(2, st.sessionOn)}>
-            <div class="num">{st.sessionOn ? "✓" : "2"}</div>
-            <h3>사냥 시작</h3>
-            <p class="help">"알리미를 시작합니다"가 들리면 준비 완료입니다.</p>
-            <div class="actions">
-              {st.sessionOn ? (
-                <button class="danger" onClick={() => c.stopSession()}>
-                  정지
-                </button>
-              ) : (
-                <button class={current === 2 ? "primary" : ""} data-testid="start" onClick={() => c.startSession()}>
-                  사냥 시작
-                </button>
-              )}
-            </div>
-          </section>
-
-          <section class={stepClass(3, st.pipOpen)}>
-            <div class="num">{st.pipOpen ? "✓" : "3"}</div>
-            <h3>상태창 띄우기</h3>
-            <p class="help">게임 옆에 항상 떠 있는 작은 창입니다. 이 탭은 뒤로 보내도 됩니다.</p>
-            <div class="actions">
-              <button
-                class={current === 3 ? "primary" : ""}
-                disabled={st.pipOpen}
-                onClick={() => openPip(c).then(() => setPipErr(null), (e: Error) => setPipErr(e.message))}
-              >
-                {st.pipOpen ? "열려 있음" : "상태창 열기"}
-              </button>
-            </div>
-            {pipErr && <div class="notice">{pipErr}</div>}
-          </section>
-        </div>
-
-        <div class="columns">
-          <div class="status-col">
-            <section class="card" aria-labelledby="status-title">
-              <h2 id="status-title">지금 상태</h2>
-              <p class="sub">상태창에도 같은 내용이 보입니다.</p>
-              <StatusView c={c} />
-            </section>
-          </div>
-          <div>
-            <SettingsCard c={c} />
-            <details class="fold">
-              <summary>처음 한 번: Edge 설정</summary>
-              <div class="body">
-                <ol class="guide">
-                  <li>
-                    주소창에 <code>edge://settings/system</code>을 입력합니다.
-                  </li>
-                  <li>
-                    <b>효율 모드</b>를 끕니다.
-                  </li>
-                  <li>
-                    "이러한 사이트를 절전 모드로 전환하지 않음"에 <b>이 사이트 주소</b>를 추가합니다.
-                  </li>
-                </ol>
-                <p class="hint">메이플 창을 최소화하면 화면을 읽을 수 없습니다. 다른 창 뒤에 두는 것은 괜찮습니다.</p>
-              </div>
-            </details>
-            <Diagnostics c={c} />
-          </div>
-        </div>
+      <Masthead c={c} onPip={pip} />
+      <main class="page">
+        <SessionBar c={c} onPip={pip} />
+        <AlertsPanel c={c} />
+        <ScreenPanel c={c} />
+        <VoicePanel c={c} />
+        <Guide />
+        <Diagnostics c={c} />
+        <footer class="foot">화면을 읽고 소리만 냅니다 · 게임 입력 없음 · 서버 없음</footer>
       </main>
       <Toast c={c} />
     </>
