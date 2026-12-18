@@ -1,0 +1,94 @@
+/** 사용자 설정(FR-10.1). localStorage에 저장하고, 다음 세션은 마지막 저장값으로 시작한다. */
+export interface Settings {
+  schemaVersion: 1;
+  janusLeadSec: number;
+  fountainLeadSec: number;
+  couponLeadSec: number;
+  potionLeadSec: number;
+  clusterWindowSec: number;
+  stopThresholdSec: number;
+  stopRepeatSec: number;
+  runeRepeatSec: number;
+  lieRepeatSec: number;
+  muteMinutes: number;
+  ttsRate: number;
+  ttsVolume: number;
+  /** voiceURI. null이면 첫 ko-KR 음성 */
+  ttsVoice: string | null;
+  pipFontScale: number;
+}
+
+export type NumericKey = Exclude<keyof Settings, "schemaVersion" | "ttsVoice">;
+
+export const DEFAULT_SETTINGS: Settings = {
+  schemaVersion: 1,
+  janusLeadSec: 10,
+  fountainLeadSec: 5,
+  couponLeadSec: 30,
+  potionLeadSec: 30,
+  clusterWindowSec: 20,
+  stopThresholdSec: 9,
+  stopRepeatSec: 5,
+  runeRepeatSec: 15,
+  lieRepeatSec: 3,
+  muteMinutes: 5,
+  ttsRate: 1.1,
+  ttsVolume: 1.0,
+  ttsVoice: null,
+  pipFontScale: 1.0,
+};
+
+/** 화면에 보일 이름·단위·범위. 알림 시점 N의 상한은 599초(SPEC FR-4 권장). */
+export const SETTING_META: Record<NumericKey, { label: string; unit: string; min: number; max: number; step: number }> = {
+  janusLeadSec: { label: "솔 야누스 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
+  fountainLeadSec: { label: "에르다 파운틴 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
+  couponLeadSec: { label: "경험치 쿠폰 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
+  potionLeadSec: { label: "재획비·소형 재획비 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
+  clusterWindowSec: { label: "버프 묶음 알림 기준", unit: "초", min: 0, max: 300, step: 1 },
+  stopThresholdSec: { label: "사냥 멈춤 판정 시간", unit: "초", min: 3, max: 120, step: 1 },
+  stopRepeatSec: { label: "사냥 멈춤 반복 간격", unit: "초", min: 2, max: 120, step: 1 },
+  runeRepeatSec: { label: "룬 반복 간격", unit: "초", min: 3, max: 300, step: 1 },
+  lieRepeatSec: { label: "거짓말 탐지기 반복 간격", unit: "초", min: 2, max: 60, step: 1 },
+  muteMinutes: { label: "음소거 시간", unit: "분", min: 1, max: 60, step: 1 },
+  ttsRate: { label: "음성 속도", unit: "배", min: 0.5, max: 2, step: 0.1 },
+  ttsVolume: { label: "음성 볼륨", unit: "", min: 0, max: 1, step: 0.1 },
+  pipFontScale: { label: "PiP 글씨 배율", unit: "배", min: 0.75, max: 3, step: 0.25 },
+};
+
+export const STORAGE_KEY = "mva.settings";
+
+export interface KV {
+  getItem(k: string): string | null;
+  setItem(k: string, v: string): void;
+}
+
+/** 알 수 없는 값을 안전한 설정으로 바꾼다. 범위를 벗어나면 잘라 내고, 숫자가 아니면 기본값. */
+export function sanitize(raw: unknown): Settings {
+  const src = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const out: Settings = { ...DEFAULT_SETTINGS };
+  for (const k of Object.keys(SETTING_META) as NumericKey[]) {
+    const m = SETTING_META[k];
+    const v = typeof src[k] === "string" ? Number(src[k]) : src[k];
+    if (typeof v === "number" && Number.isFinite(v)) {
+      const clamped = Math.min(m.max, Math.max(m.min, v));
+      out[k] = m.step >= 1 ? Math.round(clamped) : Math.round(clamped * 100) / 100;
+    }
+  }
+  out.ttsVoice = typeof src.ttsVoice === "string" && src.ttsVoice ? src.ttsVoice : null;
+  return out;
+}
+
+export function loadSettings(kv: KV): Settings {
+  try {
+    const s = kv.getItem(STORAGE_KEY);
+    return s ? sanitize(JSON.parse(s)) : { ...DEFAULT_SETTINGS };
+  } catch {
+    return { ...DEFAULT_SETTINGS };
+  }
+}
+
+export function saveSettings(kv: KV, s: Settings): Settings {
+  const clean = sanitize(s);
+  kv.setItem(STORAGE_KEY, JSON.stringify(clean));
+  return clean;
+}

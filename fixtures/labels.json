@@ -1,0 +1,78 @@
+{
+  "_comment": "verified:false 항목은 스크린샷을 보고 추정한 값. 테스트가 이 항목 때문에 실패하면 코드를 억지로 맞추지 말고 사용자에게 확인할 것. remainingSec는 초 단위, precision=minute 인 항목은 분 단위 표시(왼쪽 아래 흰 숫자).",
+  "fullscreen": {
+    "01_buffbar_reference_1353x763.png": {
+      "note": "사용자가 손으로 자른 게임 화면. 버프창 위에 마우스 커서가 겹쳐 있음(커서 가림 테스트용). 데미지 숫자 없음, 사냥 상태 판정 테스트에는 쓰지 않음.",
+      "buffbar": {
+        "timer_readings_center": ["21", "2:56", "2:56", "2:56", "6:10", "3:29", "29", "17", "7:33", "9:27", "9:27"],
+        "minute_readings_bottom_left": ["18", "18", "18", "78"],
+        "classified": [
+          { "class": "SOL_JANUS", "display": "29", "remainingSec": 29, "precision": "second", "verified": false },
+          { "class": "EXP_COUPON_3X", "display": "18", "remainingSec": 1080, "precision": "minute", "verified": false },
+          { "class": "WEALTH_POTION", "display": "78", "remainingSec": 4680, "precision": "minute", "verified": false }
+        ],
+        "must_ignore": ["가운데 숫자가 있어도 분류 대상이 아닌 아이콘은 UNKNOWN", "VIP 아이콘·EXP+ 아이콘의 18은 UNKNOWN"]
+      },
+      "rune": false,
+      "lie_detector": false,
+      "hunting": "unknown"
+    },
+    "02_lock_monsters_no_damage_1367x763.png": {
+      "note": "동꼽 락 예시: 몹이 생성됐지만 공격 데미지가 없음. 465(보라), 2143(주황)은 피격 데미지이므로 데미지 스킨으로 세면 안 됨. 03보다 약 5~6초 앞선 화면(타이머 비교로 추정) → Tracker 테스트에 사용 가능.",
+      "buffbar": {
+        "timer_readings_center": ["43", "1:21", "5:42", "3:27", "1:35", "1:35", "1:35", "24", "5:13", "5:10", "5:10"],
+        "minute_readings_bottom_left": ["10", "65"],
+        "stack_counts_bottom_right_ignore": ["9"],
+        "classified": [
+          { "class": "ERDA_FOUNTAIN", "display": "43", "remainingSec": 43, "precision": "second", "verified": false },
+          { "class": "SOL_JANUS", "display": "1:21", "remainingSec": 81, "precision": "second", "verified": false },
+          { "class": "EXP_COUPON_3X", "display": "5:13", "remainingSec": 313, "precision": "second", "verified": false },
+          { "class": "WEALTH_POTION", "display": "65", "remainingSec": 3900, "precision": "minute", "verified": false }
+        ]
+      },
+      "rune": false,
+      "lie_detector": false,
+      "hunting": { "damage_skin_present": false, "verified": true }
+    },
+    "03_hunting_active_damage_1368x753.png": {
+      "note": "정상 사냥: 데미지 스킨(흰·하늘색, 억/만 단위)이 화면 위쪽까지 가득. 데미지 숫자가 버프창 근처까지 올라옴. EXP 텍스트가 마우스 오버 형식(EXP : a / b [..%]).",
+      "buffbar": {
+        "timer_readings_center": ["37", "1:15", "5:36", "3:22", "1:29", "1:29", "1:29", "18", "5:08", "5:05", "5:05"],
+        "minute_readings_bottom_left": ["10", "64"],
+        "stack_counts_bottom_right_ignore": ["10"],
+        "classified": [
+          { "class": "ERDA_FOUNTAIN", "display": "37", "remainingSec": 37, "precision": "second", "verified": false },
+          { "class": "SOL_JANUS", "display": "1:15", "remainingSec": 75, "precision": "second", "verified": false },
+          { "class": "EXP_COUPON_3X", "display": "5:08", "remainingSec": 308, "precision": "second", "verified": false },
+          { "class": "WEALTH_POTION", "display": "64", "remainingSec": 3840, "precision": "minute", "verified": false }
+        ],
+        "important": "같은 화면에서 오른쪽 아래 '10'은 중첩 수(무시), 왼쪽 아래 '10'은 10분(시간). 위치로 구분해야 함."
+      },
+      "rune": false,
+      "lie_detector": false,
+      "hunting": { "damage_skin_present": true, "verified": true }
+    }
+  },
+  "minimap": {
+    "rune.png": { "rune": true, "verified": true },
+    "rune_occluded_by_cursor.png": { "rune": true, "note": "마우스 커서(흰 장갑)가 룬을 절반 이상 가림", "verified": true },
+    "no_rune_cursor.png": { "rune": false, "verified": true },
+    "_negatives_in_fullscreen": "fullscreen 01~03의 미니맵에는 룬 없음. 아래쪽 자홍색 발판 줄, 분홍 점(다른 캐릭터), 노란 점(나), 초록 원(포탈)은 오탐 금지 대상."
+  },
+  "buff_icons": {
+    "sol_janus_55s_scaled.png": { "class": "SOL_JANUS", "display": "55", "note": "원본보다 확대됨(45x50). 템플릿으로 쓰지 말 것", "verified": false },
+    "erda_fountain_55s.png": { "class": "ERDA_FOUNTAIN", "display": "55", "note": "파란 가시 테두리 아이콘", "verified": false },
+    "exp_coupon_3x_20min.png": { "class": "EXP_COUPON_3X", "display": "20", "precision": "minute", "verified": false },
+    "wealth_potion_30min.png": { "class": "WEALTH_POTION", "display": "30", "precision": "minute", "verified": false },
+    "wealth_potion_family_zoomed.png": { "class": "WEALTH_POTION 또는 SMALL_WEALTH_POTION", "note": "확대 이미지. 어느 쪽인지 사용자 확인 필요", "verified": false },
+    "exp_coupon_4x_zoomed.png": { "class": "EXP_COUPON_4X", "note": "확대 이미지(오른쪽 위 x4 표시)", "verified": true }
+  },
+  "lie_detector": {
+    "_note": "위키 크롭. 아래 남색 캡션 띠는 게임 화면이 아니므로 잘라내고 사용. 실제 원본은 '의심 프레임 저장'으로 수집 예정.",
+    "wiki_text_captcha.png": { "type": "TEXT_CAPTCHA", "lie_detector": true },
+    "wiki_click_5x.png": { "type": "CLICK_5X", "lie_detector": true },
+    "wiki_click_2x.png": { "type": "CLICK_2X", "lie_detector": true },
+    "wiki_mushroom_order.png": { "type": "MUSHROOM_ORDER", "lie_detector": true },
+    "wiki_transparent_shape.png": { "type": "TRANSPARENT_SHAPE", "lie_detector": true }
+  }
+}

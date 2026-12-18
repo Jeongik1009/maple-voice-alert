@@ -1,0 +1,293 @@
+import { connectSource, type FrameSource } from "../capture/FrameSource";
+import { isWindowSurface, startDisplaySource } from "../capture/displaySource";
+import { startImageReplay, startVideoReplay, type ReplaySource } from "../capture/replaySource";
+import { Speaker } from "../alerts/speaker";
+import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
+import { loadSettings, saveSettings, type Settings } from "../storage/settings";
+import { makeZip, type ZipEntry } from "../storage/zip";
+import type { DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
+import { createStore } from "./store";
+import type { Layout } from "../capture/layout/calibrate";
+import type { Rois } from "../capture/layout/roi";
+
+export interface DebugFrame {
+  bmp: ImageBitmap;
+  frameW: number;
+  frameH: number;
+  layout: Layout | null;
+  rois: Rois | null;
+}
+
+export interface UiState {
+  settings: Settings;
+  status: StatusSnapshot | null;
+  source: { kind: FrameSource["kind"]; label: string; mode: "processor" | "fallback"; warning: string | null } | null;
+  sessionOn: boolean;
+  pipOpen: boolean;
+  voices: { uri: string; name: string }[];
+  debug: boolean;
+  savedFrames: number;
+  replayPaused: boolean;
+  message: string | null;
+  log: string[];
+}
+
+/** 앱 전체 동작. UI 컴포넌트는 이 객체의 메서드만 부른다. */
+export class Controller {
+  readonly store = createStore<UiState>({
+    settings: loadSettings(localStorage),
+    status: null,
+    source: null,
+    sessionOn: false,
+    pipOpen: false,
+    voices: [],
+    debug: false,
+    savedFrames: 0,
+    replayPaused: false,
+    message: null,
+    log: [],
+  });
+  private worker: Worker;
+  private speaker: Speaker;
+  private src: FrameSource | null = null;
+  private disconnect: (() => void) | null = null;
+  private reqId = 1;
+  private pending = new Map<number, (m: FromWorker) => void>();
+  onDebugFrame: (f: DebugFrame) => void = (f) => f.bmp.close();
+  pipWindow: Window | null = null;
+
+  constructor() {
+    this.worker = new Worker(new URL("../worker/analysis.worker.ts", import.meta.url), { type: "module" });
+    this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.onWorker(e.data);
+    const s = this.store.get().settings;
+    this.speaker = new Speaker({ rate: s.ttsRate, volume: s.ttsVolume, voiceURI: s.ttsVoice });
+    this.speaker.onEnded = (id) => this.post({ t: "speechEnded", id });
+    this.speaker.onVoices = (v) => this.store.set({ voices: v.map((x) => ({ uri: x.voiceURI, name: x.name })) });
+    this.store.set({ voices: this.speaker.koreanVoices().map((x) => ({ uri: x.voiceURI, name: x.name })) });
+    document.addEventListener("visibilitychange", () => this.post({ t: "visibility", hidden: document.hidden }));
+    this.post({ t: "visibility", hidden: document.hidden });
+    void this.refreshFrameCount();
+  }
+
+  private post(m: ToWorker, transfer: Transferable[] = []) {
+    this.worker.postMessage(m, transfer);
+  }
+
+  private onWorker(m: FromWorker) {
+    switch (m.t) {
+      case "speech":
+        if (m.cmd.type === "speak") this.speaker.speak(m.cmd.id, m.cmd.text);
+        else this.speaker.cancel();
+        break;
+      case "status":
+        this.store.set({ status: m.s });
+        break;
+      case "debugFrame":
+        this.onDebugFrame(m);
+        break;
+      case "frame":
+      case "diag":
+        this.pending.get(m.reqId)?.(m);
+        this.pending.delete(m.reqId);
+        break;
+      case "log":
+        this.store.set({ log: [...this.store.get().log.slice(-19), `${new Date().toLocaleTimeString()} ${m.msg}`] });
+        break;
+    }
+  }
+
+  private request<T extends FromWorker>(make: (reqId: number) => ToWorker): Promise<T> {
+    const reqId = this.reqId++;
+    return new Promise((res) => {
+      this.pending.set(reqId, res as (m: FromWorker) => void);
+      this.post(make(reqId));
+    });
+  }
+
+  // ---------- 설정 ----------
+  updateSettings(patch: Partial<Settings>) {
+    const settings = saveSettings(localStorage, { ...this.store.get().settings, ...patch });
+    this.store.set({ settings });
+    this.speaker.setOptions({ rate: settings.ttsRate, volume: settings.ttsVolume, voiceURI: settings.ttsVoice });
+    this.post({ t: "settings", settings });
+  }
+
+  // ---------- 소스 ----------
+  private attach(src: FrameSource) {
+    this.detach();
+    this.src = src;
+    const { mode, disconnect } = connectSource(src, (m, tr) => this.post(m as ToWorker, tr));
+    this.disconnect = disconnect;
+    const warning =
+      src.kind === "display" && !isWindowSurface(src)
+        ? "전체 화면을 공유했습니다. PiP 창이 게임을 가릴 수 있으니 '창' 탭에서 메이플 창만 공유해 주세요."
+        : null;
+    this.store.set({ source: { kind: src.kind, label: src.label, mode, warning }, replayPaused: false, message: null });
+    src.track.addEventListener("ended", () => {
+      if (this.src === src) this.store.set({ source: null });
+    });
+  }
+
+  private detach() {
+    this.disconnect?.();
+    this.disconnect = null;
+    if (this.src) {
+      const s = this.src;
+      this.src = null;
+      s.stop();
+      this.post({ t: "sourceEnded" });
+    }
+  }
+
+  async startShare(): Promise<boolean> {
+    try {
+      this.attach(await startDisplaySource());
+      return true;
+    } catch (e) {
+      this.store.set({ message: `화면 공유를 시작하지 못했습니다: ${(e as Error).message}` });
+      return false;
+    }
+  }
+
+  async startReplay(files: File[], holdSec: number) {
+    if (files.length === 0) return;
+    const video = files.find((f) => f.type.startsWith("video/"));
+    try {
+      this.attach(video ? await startVideoReplay(video) : await startImageReplay(files, holdSec));
+    } catch (e) {
+      this.store.set({ message: `재생 파일을 열지 못했습니다: ${(e as Error).message}` });
+    }
+  }
+
+  setReplayPaused(p: boolean) {
+    const s = this.src as ReplaySource | null;
+    if (s?.kind !== "replay") return;
+    s.setPaused(p);
+    this.store.set({ replayPaused: p });
+  }
+
+  stopSource() {
+    this.detach();
+    this.store.set({ source: null });
+  }
+
+  // ---------- 세션 ----------
+  /** 반드시 클릭 핸들러에서 부른다(첫 음성은 사용자 동작이 필요). */
+  async startSession() {
+    this.speaker.unlock("알리미를 시작합니다");
+    if (!this.src && !(await this.startShare())) return;
+    this.post({ t: "session", on: true, settings: this.store.get().settings });
+    this.store.set({ sessionOn: true });
+  }
+
+  stopSession() {
+    this.post({ t: "session", on: false, settings: this.store.get().settings });
+    this.speaker.cancel();
+    this.store.set({ sessionOn: false });
+  }
+
+  ack() {
+    this.post({ t: "ack" });
+  }
+
+  mute() {
+    this.post({ t: "mute" });
+  }
+
+  unmute() {
+    this.post({ t: "unmute" });
+  }
+
+  testAlert() {
+    this.speaker.unlock("테스트 음성입니다");
+  }
+
+  recalibrate() {
+    this.post({ t: "recalibrate" });
+  }
+
+  setDebug(on: boolean) {
+    this.post({ t: "debug", on });
+    this.store.set({ debug: on });
+  }
+
+  // ---------- 프레임·진단 ----------
+  async refreshFrameCount() {
+    try {
+      this.store.set({ savedFrames: await countFrames() });
+    } catch {
+      /* IndexedDB 사용 불가 */
+    }
+  }
+
+  private grab(reason: string) {
+    return this.request<Extract<FromWorker, { t: "frame" }>>((reqId) => ({ t: "grabFrame", reason, reqId }));
+  }
+
+  async saveCurrentFrame() {
+    const f = await this.grab("수동 저장");
+    if (!f.blob) {
+      this.store.set({ message: "저장할 프레임이 없습니다. 먼저 화면을 공유해 주세요." });
+      return;
+    }
+    await addFrame({ ts: Date.now(), reason: f.reason, width: f.w, height: f.h, png: f.blob });
+    await this.refreshFrameCount();
+    this.store.set({ message: `현재 프레임을 저장했습니다(${f.w}×${f.h}).` });
+  }
+
+  async downloadFrames() {
+    const frames = await listFrames();
+    if (frames.length === 0) {
+      this.store.set({ message: "저장된 프레임이 없습니다." });
+      return;
+    }
+    const entries: ZipEntry[] = [];
+    for (const f of frames) {
+      const name = `frames/${new Date(f.ts).toISOString().replace(/[:.]/g, "-")}_${f.reason}_${f.width}x${f.height}.png`;
+      entries.push({ name, data: new Uint8Array(await f.png.arrayBuffer()), date: new Date(f.ts) });
+    }
+    download(makeZip(entries), `maple-frames-${stamp()}.zip`);
+  }
+
+  async clearSavedFrames() {
+    await clearFrames();
+    await this.refreshFrameCount();
+  }
+
+  /** §11 미결 사항 확인용 진단 리포트(report.json + 현재 프레임 PNG). */
+  async downloadDiagnostics() {
+    const diag = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
+    const frame = this.src ? await this.grab("진단") : null;
+    const report = {
+      app: "maple-voice-alert M0",
+      userAgent: navigator.userAgent,
+      devicePixelRatio: window.devicePixelRatio,
+      screen: { w: screen.width, h: screen.height },
+      support: {
+        mediaStreamTrackProcessor: typeof MediaStreamTrackProcessor !== "undefined",
+        documentPictureInPicture: !!window.documentPictureInPicture,
+        speechSynthesis: Speaker.supported(),
+        koreanVoices: this.store.get().voices,
+      },
+      source: this.src ? { kind: this.src.kind, ...this.src.info(), mode: this.store.get().source?.mode } : null,
+      settings: this.store.get().settings,
+      worker: diag as DiagReport,
+    };
+    const entries: ZipEntry[] = [{ name: "report.json", data: new TextEncoder().encode(JSON.stringify(report, null, 2)) }];
+    if (frame?.blob) entries.push({ name: `frame_${frame.w}x${frame.h}.png`, data: new Uint8Array(await frame.blob.arrayBuffer()) });
+    download(makeZip(entries), `maple-diagnostics-${stamp()}.zip`);
+  }
+}
+
+function stamp() {
+  return new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+}
+
+function download(data: Uint8Array, name: string) {
+  const url = URL.createObjectURL(new Blob([data as BlobPart], { type: "application/zip" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
+}

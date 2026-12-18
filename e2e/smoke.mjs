@@ -1,0 +1,143 @@
+// M0 E2E 점검: 빌드 결과를 vite preview로 띄우고, 재생 모드로 fixture를 넣어
+// 게임 영역 탐지·해상도 변경 재탐지·화면 멈춤/공유 끊김 음성 경고를 확인한다.
+// speechSynthesis는 가짜로 바꿔 '말한 문장'을 기록한다.
+// 실행: npm run build && node e2e/smoke.mjs
+import { createRequire } from "node:module";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+
+// 미리 설치된 Playwright는 require 경로로 찾는다.
+const { chromium } = createRequire(import.meta.url)("playwright");
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const out = resolve(root, "e2e/out");
+const PORT = 4179;
+
+// 자기 프로세스 그룹으로 띄워 끝날 때 그룹째 정리한다(npx 아래 vite가 남지 않게).
+const server = spawn(resolve(root, "node_modules/.bin/vite"), ["preview", "--port", String(PORT), "--strictPort"], {
+  cwd: root,
+  stdio: "pipe",
+  detached: true,
+});
+const stopServer = () => {
+  try {
+    process.kill(-server.pid, "SIGTERM");
+  } catch {
+    /* 이미 종료 */
+  }
+};
+await new Promise((res, rej) => {
+  server.stdout.on("data", (d) => String(d).includes(String(PORT)) && res());
+  server.on("exit", rej);
+  setTimeout(() => rej(new Error("preview 서버 시작 실패")), 20000);
+});
+
+const results = [];
+const check = (name, ok, detail = "") => {
+  results.push({ name, ok, detail });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? `  — ${detail}` : ""}`);
+};
+
+const browser = await chromium.launch();
+try {
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 1400 }, deviceScaleFactor: 1 });
+  await ctx.addInitScript(() => {
+    window.__spoken = [];
+    const fake = {
+      cur: null,
+      getVoices: () => [],
+      addEventListener() {},
+      resume() {},
+      cancel() {
+        const u = this.cur;
+        this.cur = null;
+        if (u) setTimeout(() => u.onerror?.({}), 0);
+      },
+      speak(u) {
+        window.__spoken.push({ at: performance.now(), text: u.text });
+        this.cur = u;
+        setTimeout(() => {
+          if (this.cur === u) {
+            this.cur = null;
+            u.onend?.({});
+          }
+        }, 400);
+      },
+    };
+    Object.defineProperty(window, "speechSynthesis", { value: fake, configurable: true });
+  });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  await page.goto(`http://localhost:${PORT}/`);
+  await page.getByTestId("debug").check();
+  await page.getByText("재생 모드(개발·점검용)").click();
+  // 1) 원본 크기 fixture, 3초 뒤 제목 표시줄이 붙은 크기 다른 이미지
+  await page.getByTestId("replay-files").setInputFiles([
+    resolve(root, "fixtures/fullscreen/02_lock_monsters_no_damage_1367x763.png"),
+    resolve(out, "02_with_titlebar.png"),
+  ]);
+  await page.getByTestId("start").click();
+
+  const gameRect = () => page.getByTestId("game-rect").textContent();
+  await page.waitForFunction(() => document.querySelector('[data-testid="game-rect"]')?.textContent?.includes('"top":0'), null, { timeout: 10000 });
+  check("게임 영역 탐지(1367×763)", true, await gameRect());
+  await page.waitForTimeout(1500);
+  await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_02.png") });
+
+  await page.waitForFunction(() => document.querySelector('[data-testid="game-rect"]')?.textContent?.includes('"top":32'), null, { timeout: 10000 });
+  check("프레임 크기 변경 → 게임 영역 재탐지(제목 표시줄 포함 1369×795)", true, await gameRect());
+  await page.waitForTimeout(1500);
+  await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_titlebar.png") });
+
+  const spoken = () => page.evaluate(() => window.__spoken.map((s) => s.text));
+  check("사냥 시작 확인 음성", (await spoken()).includes("알리미를 시작합니다"));
+  const before = (await spoken()).filter((t) => t.includes("멈췄습니다")).length;
+  check("정상 재생 중에는 경고 없음", before === 0, JSON.stringify(await spoken()));
+
+  // 2) 재생 멈춤 → 프레임 미수신 → 10초 안에 경고
+  await page.getByText("재생 멈춤(화면 멈춤 흉내)").click();
+  const t0 = Date.now();
+  await page.waitForFunction(() => window.__spoken.some((s) => s.text === "게임 화면이 멈췄습니다"), null, { timeout: 12000 }).catch(() => {});
+  const dt = (Date.now() - t0) / 1000;
+  check("화면 멈춤 → 10초 안에 '게임 화면이 멈췄습니다'", (await spoken()).includes("게임 화면이 멈췄습니다") && dt <= 10, `${dt.toFixed(1)}초`);
+  await page.getByText("재생 계속").click();
+  await page.waitForFunction(() => document.querySelector('[data-testid="health"]')?.textContent === "없음", null, { timeout: 8000 }).catch(() => {});
+  check("재생 재개 → 경고 해제", (await page.getByTestId("health").textContent()) === "없음");
+
+  // 3) 공유 끝내기 → 즉시 '화면 공유가 끊겼습니다'
+  const t1 = Date.now();
+  await page.getByText("공유 끝내기").click();
+  await page.waitForFunction(() => window.__spoken.some((s) => s.text === "화면 공유가 끊겼습니다"), null, { timeout: 12000 }).catch(() => {});
+  const dt1 = (Date.now() - t1) / 1000;
+  check("공유 끊김 → 10초 안에 '화면 공유가 끊겼습니다'", (await spoken()).includes("화면 공유가 끊겼습니다") && dt1 <= 10, `${dt1.toFixed(1)}초`);
+  await page.waitForTimeout(1200);
+  const health = await page.getByTestId("health").textContent();
+  const banner = await page.locator(".banner.p1").first().textContent().catch(() => null);
+  check("공유 끊김이 상태·배너에 표시됨", health === "shareEnded" && banner?.includes("화면 공유가 끊겼습니다"), `health=${health} banner=${banner}`);
+  await page.screenshot({ path: resolve(out, "page.png"), fullPage: true });
+
+  // 4) 탭 숨김 중 Worker 주기: 다른 탭을 앞으로 가져와 20초 측정
+  await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/fullscreen/03_hunting_active_damage_1368x753.png")]);
+  const other = await ctx.newPage();
+  await other.goto("about:blank");
+  await other.bringToFront();
+  await other.waitForTimeout(20000);
+  const st = await page.evaluate(() => window.__mva.store.get().status);
+  await page.bringToFront();
+  if (st.hidden)
+    check(
+      "탭 숨김 20초 동안 분석 주기 유지(250ms tick, 최대 간격 < 1초)",
+      st.tickHidden.count > 60 && st.tickHidden.maxMs < 1000,
+      `tickHidden=${JSON.stringify(st.tickHidden)}`,
+    );
+  else
+    console.log(`SKIP  탭 숨김 측정: 이 브라우저에서는 탭이 숨김 상태가 되지 않음(실제 PC에서 확인). 보이는 탭 tick=${JSON.stringify(st.tick)}`);
+  check("페이지 오류 없음", errors.length === 0, errors.join(" | "));
+} finally {
+  await browser.close();
+  stopServer();
+}
+const failed = results.filter((r) => !r.ok);
+console.log(`\n${results.length - failed.length}/${results.length} 통과`);
+process.exit(failed.length ? 1 : 0);
