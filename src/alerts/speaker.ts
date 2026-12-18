@@ -43,8 +43,19 @@ export class Speaker {
     return ko.find((v) => v.voiceURI === this.opts.voiceURI) ?? ko.find((v) => v.lang === "ko-KR") ?? ko[0] ?? null;
   }
 
-  /** "사냥 시작" 클릭(사용자 동작) 안에서 불러야 한다. 브라우저 자동 재생 정책 때문. */
-  unlock(text = "알리미를 시작합니다") {
+  /**
+   * "사냥 시작" 클릭(사용자 동작) 안에서 불러야 한다. 브라우저 자동 재생 정책 때문.
+   * 소리 없는 짧은 발화로 음성 출력을 열어 두고, 확인 음성은 세션이 실제로 시작된 뒤에 낸다.
+   */
+  unlock() {
+    if (!Speaker.supported()) return;
+    const u = new SpeechSynthesisUtterance(" ");
+    u.volume = 0;
+    speechSynthesis.speak(u);
+  }
+
+  /** AlertManager를 거치지 않는 안내 음성(세션 시작 확인, 음성 테스트). */
+  say(text: string) {
     this.speak(0, text);
   }
 

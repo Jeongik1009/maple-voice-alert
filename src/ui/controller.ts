@@ -174,10 +174,15 @@ export class Controller {
   // ---------- 세션 ----------
   /** 반드시 클릭 핸들러에서 부른다(첫 음성은 사용자 동작이 필요). */
   async startSession() {
-    this.speaker.unlock("알리미를 시작합니다");
-    if (!this.src && !(await this.startShare())) return;
+    this.speaker.unlock();
+    if (!this.src && !(await this.startShare())) {
+      // 공유를 못 했으면 세션을 시작하지 않는다. "시작합니다"라고 말하지 않도록 확인 음성은 이 뒤에서만 낸다.
+      this.store.set({ message: `${this.store.get().message ?? ""} 사냥을 시작하지 않았습니다. 메이플 창을 공유한 뒤 다시 눌러 주세요.`.trim() });
+      return;
+    }
     this.post({ t: "session", on: true, settings: this.store.get().settings });
     this.store.set({ sessionOn: true });
+    this.speaker.say("알리미를 시작합니다");
   }
 
   stopSession() {
@@ -199,7 +204,7 @@ export class Controller {
   }
 
   testAlert() {
-    this.speaker.unlock("테스트 음성입니다");
+    this.speaker.say("테스트 음성입니다");
   }
 
   recalibrate() {

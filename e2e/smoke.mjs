@@ -69,14 +69,26 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(`http://localhost:${PORT}/`);
+  await page.goto(`http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`);
   await page.getByTestId("debug").check();
+  // 0) 공유 없이 사냥 시작 → 헤드리스에서는 공유가 실패한다 → 세션 미시작, "시작합니다"를 말하지 않음
+  await page.getByTestId("start").click();
+  await page.getByTestId("message").waitFor({ timeout: 10000 });
+  const msg0 = await page.getByTestId("message").textContent();
+  const spoken0 = await page.evaluate(() => window.__spoken.map((s) => s.text));
+  check(
+    "공유 실패 시 세션을 시작하지 않고 시작 음성도 내지 않음",
+    msg0.includes("사냥을 시작하지 않았습니다") && !spoken0.includes("알리미를 시작합니다") && (await page.getByTestId("start").isEnabled()),
+    msg0,
+  );
   await page.getByText("재생 모드(개발·점검용)").click();
   // 1) 원본 크기 fixture, 3초 뒤 제목 표시줄이 붙은 크기 다른 이미지
   await page.getByTestId("replay-files").setInputFiles([
     resolve(root, "fixtures/fullscreen/02_lock_monsters_no_damage_1367x763.png"),
     resolve(out, "02_with_titlebar.png"),
   ]);
+  // 이미지 읽기가 비동기라 소스가 붙은 뒤에 시작한다.
+  await page.waitForFunction(() => document.querySelector('[data-testid="source-label"]')?.textContent?.startsWith("공유 중"));
   await page.getByTestId("start").click();
 
   const gameRect = () => page.getByTestId("game-rect").textContent();
