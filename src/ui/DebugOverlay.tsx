@@ -18,7 +18,7 @@ const CELL_LABEL: Record<MatchClass, string> = {
  * boxes가 켜져 있으면 게임 영역·앵커·ROI를 그린다.
  * 버프창 칸: 분류한 아이콘은 색 상자 + 이름·판독 숫자, 모르는 아이콘(UNKNOWN)은 옅은 상자.
  * 사냥 멈춤(M2): 판정 영역(흰 점선), 빼는 영역, EXP 글자 줄, 새로 생긴 데미지 획 픽셀(빨간 점).
- * M3 이후에는 룬 후보 레이어를 여기에 더한다.
+ * 룬(M3): 미니맵 영역과 룬 후보. 거짓말 탐지기(M4): 단서 2개 이상 후보(빨강), 단서 1개(옅은 점선).
  */
 export function DebugOverlay({ c, boxes }: { c: Controller; boxes: boolean }) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -88,6 +88,9 @@ export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame, boxes = true) 
   }
   for (const h of f.rune?.hits ?? [])
     box({ left: h.cx - 6, top: h.cy - 6, right: h.cx + 7, bottom: h.cy + 7 }, h.ok ? "#ff3bf5" : "rgba(255,255,255,0.6)", h.ok ? "룬" : "", h.ok ? [] : [2, 2]);
+  const LIE_LABEL: Record<string, string> = { COUNTDOWN_TEXT: "클릭형", TEXT_CAPTCHA: "한글 입력", SENTENCE: "문장", MUSHROOM: "비올레타", LD_WINDOW: "LIE DETECTOR" };
+  for (const h of f.lie?.hits ?? [])
+    box(h.box, h.ok ? "#ef4444" : "rgba(255,180,180,0.55)", h.ok ? `탐지기? ${LIE_LABEL[h.type] ?? h.type}` : "", h.ok ? [] : [3, 3]);
   const sb = L.anchors.statusBars;
   box({ left: sb.left, top: sb.hpTop, right: sb.left + 190, bottom: sb.mpBottom }, "#f87171", "HP/MP");
   if (f.rois) {

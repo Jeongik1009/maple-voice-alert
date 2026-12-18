@@ -9,6 +9,8 @@ import type { DamageModel } from "../detectors/huntingStop/damage";
 import type { CalibrationResult } from "../detectors/huntingStop/calibrate";
 import type { HuntState } from "../detectors/huntingStop/stopMachine";
 import type { RuneState } from "../detectors/rune/runeMachine";
+import type { LieState } from "../detectors/lieDetector/lieMachine";
+import type { LieType } from "../detectors/lieDetector/detect";
 import type { ManualMinimap, MinimapSource } from "../detectors/minimap/tracker";
 import type { DetectorStats } from "./DetectorScheduler";
 
@@ -73,6 +75,37 @@ export interface DebugRune {
   minimap: Rect | null;
   source: MinimapSource;
   hits: { cx: number; cy: number; ok: boolean }[];
+}
+
+/** 거짓말 탐지기 판정 상태(FR-7) */
+export interface LieStatus {
+  state: LieState;
+  /** 떠 있는 뒤 지난 초(present) */
+  sinceSec: number | null;
+  type: LieType | null;
+  /** 지금 이어지고 있는 연속 검출 수(3이면 알림) */
+  streak: number;
+}
+
+export interface LieLogEntry {
+  wall: number;
+  atMs: number;
+  /** seen: 단서 2개 이상 후보, near: 단서 1개(근소 탈락), event: 상태 바뀜, alert, session */
+  type: "seen" | "near" | "event" | "alert" | "session";
+  state?: LieState;
+  text?: string;
+  lieType?: LieType;
+  clues?: string[];
+  box?: Rect;
+  reason?: string;
+  /** 카운트다운 숫자 상자 */
+  digits?: Rect;
+}
+
+/** 디버그 오버레이용 탐지기 후보(프레임 좌표) */
+export interface DebugLie {
+  area: Rect;
+  hits: { box: Rect; ok: boolean; type: LieType }[];
 }
 
 /** 사냥 멈춤 판정 상태(FR-6) */
@@ -190,6 +223,8 @@ export interface StatusSnapshot {
   calib: CalibStatus;
   /** 룬 판정(세션 중이고 켜져 있을 때) */
   rune: RuneStatus | null;
+  /** 거짓말 탐지기 판정(세션 중이고 켜져 있을 때) */
+  lie: LieStatus | null;
 }
 
 export interface DiagReport {
@@ -215,6 +250,8 @@ export interface DiagReport {
   /** 미니맵·룬 판정 기록 */
   runeLog: RuneLogEntry[];
   minimapManual: ManualMinimap | null;
+  /** 거짓말 탐지기 판정 기록(후보·근소 탈락·알림) */
+  lieLog: LieLogEntry[];
 }
 
 export interface BuffLogEntry {
@@ -232,7 +269,7 @@ export interface BuffLogEntry {
 export type FromWorker =
   | { t: "speech"; cmd: SpeechCommand }
   | { t: "status"; s: StatusSnapshot }
-  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null; cells: DebugCell[]; hunt: DebugHunt | null; rune: DebugRune | null }
+  | { t: "debugFrame"; bmp: ImageBitmap; frameW: number; frameH: number; layout: Layout | null; rois: Rois | null; cells: DebugCell[]; hunt: DebugHunt | null; rune: DebugRune | null; lie: DebugLie | null }
   | { t: "cells"; reqId: number; cells: CellSample[] }
   | { t: "frame"; reqId: number; reason: string; blob: Blob | null; w: number; h: number }
   | { t: "diag"; reqId: number; diag: DiagReport }

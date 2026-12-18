@@ -29,6 +29,8 @@ import { HuntingStopMachine, type HuntEvent } from "../detectors/huntingStop/sto
 import { CALIBRATE_MS, DamageCalibrator } from "../detectors/huntingStop/calibrate";
 import { findMinimapInner, manualRect, MinimapTracker, type ManualMinimap, type MinimapEvent } from "../detectors/minimap/tracker";
 import { findRunes } from "../detectors/rune/detect";
+import { findLieDetector, type LieCandidate, type LieType } from "../detectors/lieDetector/detect";
+import { LieMachine, type LieEvent } from "../detectors/lieDetector/lieMachine";
 import { RuneMachine, type RuneEvent } from "../detectors/rune/runeMachine";
 import { DetectorScheduler, IntervalStats } from "./DetectorScheduler";
 import type {
@@ -38,6 +40,9 @@ import type {
   DebugCell,
   DebugHunt,
   DebugRune,
+  DebugLie,
+  LieLogEntry,
+  LieStatus,
   DiagReport,
   FromWorker,
   HuntLogEntry,
@@ -95,7 +100,7 @@ let lastBuffRoi: Img | null = null;
 const buffLog: BuffLogEntry[] = [];
 const alertShots: DiagReport["alertShots"] = [];
 const BUFF_LOG_MAX = 600;
-const ALERT_SHOTS_MAX = 24;
+const ALERT_SHOTS_MAX = 32;
 function logBuff(e: Omit<BuffLogEntry, "wall" | "atMs">) {
   buffLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
   if (buffLog.length > BUFF_LOG_MAX) buffLog.shift();
@@ -483,6 +488,134 @@ function runeStatus(t: number): RuneStatus | null {
   return { state: s.state, sinceSec: s.sinceSec, ...runeStatusCache };
 }
 
+// ---------- 거짓말 탐지기(FR-7): 1Hz, 게임 화면 전체를 1/2로 줄여 알려진 유형만 본다. 풀지 않는다. ----------
+const lie = new LieMachine(realClock);
+const lieLog: LieLogEntry[] = [];
+const LIE_LOG_MAX = 1000;
+let lieDebug: DebugLie | null = null;
+let lieCanvas = new OffscreenCanvas(1, 1);
+let lieCtx = lieCanvas.getContext("2d", { willReadFrequently: true })!;
+let lieNearShots = 0;
+const LIE_NEAR_SHOTS_MAX = 6;
+let lastLieNearLogAt = 0;
+let lastLieNearShotAt = -1e9;
+let prevNear: LieCandidate[] = [];
+const LIE_TEXT = "거짓말 탐지기! 거짓말 탐지기!";
+const P0: Priority = 0;
+const LIE_NAME: Record<LieType, string> = {
+  COUNTDOWN_TEXT: "클릭형(노란 글씨·카운트다운)",
+  TEXT_CAPTCHA: "한글 입력형",
+  SENTENCE: "문장 고르기",
+  MUSHROOM: "비올레타 찾기",
+  LD_WINDOW: "LIE DETECTOR 창",
+};
+
+const lieWanted = () => session !== "idle" && settings.enabled.lie;
+function logLie(e: Omit<LieLogEntry, "wall" | "atMs">) {
+  lieLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
+  if (lieLog.length > LIE_LOG_MAX) lieLog.shift();
+}
+function lieEventText(e: LieEvent) {
+  switch (e.type) {
+    case "appeared":
+      return `탐지기 확인(3번 연속): ${LIE_NAME[e.lieType]}`;
+    case "gone":
+      return `탐지기 사라짐(${e.afterSec}초 동안 있었음)`;
+    case "paused":
+      return "판정 잠시 멈춤(화면 이상)";
+    case "unpaused":
+      return "판정 다시 시작";
+  }
+}
+const overlapsRect = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+scheduler.register("lie", 1, ({ f }) => {
+  const L = tracker.layout;
+  if (!L || layoutLost || (!lieWanted() && !debugOn)) {
+    lieDebug = null;
+    return;
+  }
+  const g = L.game;
+  const W = g.right - g.left;
+  const H = g.bottom - g.top;
+  if (W < 160 || H < 160) return;
+  if (lieCanvas.width !== W || lieCanvas.height !== H) {
+    lieCanvas = new OffscreenCanvas(W, H);
+    lieCtx = lieCanvas.getContext("2d", { willReadFrequently: true })!;
+  }
+  // 원래 크기로 읽고 인식기 안에서 2×2 평균으로 줄인다(브라우저 축소 필터와 무관하게 테스트와 같은 그림)
+  lieCtx.drawImage(f, g.left, g.top, W, H, 0, 0, W, H);
+  const img = lieCtx.getImageData(0, 0, W, H);
+  const toFrame = (r: Rect): Rect => ({ left: g.left + r.left, top: g.top + r.top, right: g.left + r.right, bottom: g.top + r.bottom });
+  const found = findLieDetector(img, { left: 0, top: 0, right: W, bottom: H }, 2).map((c) => ({ ...c, local: c.box, box: toFrame(c.box) }));
+  const hits = found.filter((c) => c.ok);
+  if (debugOn)
+    lieDebug = {
+      area: g,
+      hits: found
+        .filter((c) => c.clues.length > 0)
+        .slice(0, 20)
+        .map((c) => ({ box: c.box, ok: c.ok, type: c.type })),
+    };
+  if (!lieWanted()) return;
+
+  const before = lie.current;
+  const res = lie.update({ hits, blocked: session !== "running" });
+  const t = now();
+  if (hits.length && before === "none")
+    for (const c of hits.slice(0, 3))
+      logLie({ type: "seen", state: res.snap.state, lieType: c.type, clues: c.clues, box: c.box, digits: c.digits, text: `후보 ${lie.streakCount}/3` });
+  for (const e of res.events) logLie({ type: "event", state: res.snap.state, text: lieEventText(e) });
+  if (res.alert === "raise") {
+    alerts.raise({ key: "lie", priority: P0, text: LIE_TEXT, repeatSec: settings.lieRepeatSec, clips: ["lie"] });
+    const c = hits.find((x) => x.type === res.snap.type) ?? hits[0];
+    logLie({ type: "alert", state: "present", text: LIE_TEXT, lieType: c?.type, clues: c?.clues, box: c?.box });
+    shootLie(img, null, `거짓말 탐지기 알림: ${c ? LIE_NAME[c.type] : ""}(게임 화면 1/2)`);
+  } else if (res.alert === "clear") alerts.clear("lie");
+
+  // 근소 탈락(단서 1개): 기록은 10초에 한 번. 같은 자리에 2번 연속 나온 것만 그림을 남긴다(세션당 6장, 1분 간격).
+  const near = found.filter((c) => !c.ok && c.clues.length > 0);
+  if (near.length && !hits.length && lie.current !== "present") {
+    if (t - lastLieNearLogAt >= 10_000) {
+      lastLieNearLogAt = t;
+      const c = near[0];
+      logLie({ type: "near", lieType: c.type, clues: c.clues, box: c.box, reason: c.reason });
+    }
+    const steady = near.find((c) => prevNear.some((p) => p.type === c.type && overlapsRect(p.box, c.box)));
+    if (steady && lieNearShots < LIE_NEAR_SHOTS_MAX && t - lastLieNearShotAt >= 60_000) {
+      lieNearShots++;
+      lastLieNearShotAt = t;
+      shootLie(img, (steady as { local: Rect }).local, `탐지기 비슷한 것(${LIE_NAME[steady.type]}: ${steady.clues.join(", ")} / 탈락: ${steady.reason ?? ""})`);
+    }
+  }
+  prevNear = near;
+});
+
+/** 탐지기 판정에 쓴 그림(전체 또는 후보 둘레)을 1/2 크기로 진단 리포트에 남긴다 */
+function shootLie(img: ImageData, r: Rect | null, text: string) {
+  const pad = 60;
+  const x = r ? Math.max(0, r.left - pad) : 0;
+  const y = r ? Math.max(0, r.top - pad) : 0;
+  const w = r ? Math.min(img.width - x, r.right - r.left + pad * 2) : img.width;
+  const h = r ? Math.min(img.height - y, r.bottom - r.top + pad * 2) : img.height;
+  if (w <= 1 || h <= 1) return;
+  const full = new OffscreenCanvas(w, h);
+  full.getContext("2d")!.putImageData(img, -x, -y, x, y, w, h);
+  const c = new OffscreenCanvas(w >> 1, h >> 1);
+  c.getContext("2d")!.drawImage(full, 0, 0, c.width, c.height);
+  const wall = Date.now();
+  c.convertToBlob({ type: "image/png" }).then((png) => {
+    alertShots.push({ wall, text, png });
+    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+  });
+}
+
+function lieStatus(t: number): LieStatus | null {
+  if (!lieWanted() || lie.current === "off") return null;
+  const s = lie.snapshot(t);
+  return { state: s.state, sinceSec: s.sinceSec, type: s.type, streak: lie.streakCount };
+}
+
 const STOP_TEXT = "사냥이 멈췄습니다";
 const P2: Priority = 2;
 
@@ -581,7 +714,7 @@ function onFrame(f: FrameLike) {
       const dw = Math.min(w, 960);
       createImageBitmap(f, { resizeWidth: dw, resizeHeight: Math.round((h * dw) / w) }).then((bmp) =>
         post(
-          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois, cells: buffCells, hunt: huntDebug, rune: runeDebug },
+          { t: "debugFrame", bmp, frameW: w, frameH: h, layout: tracker.layout, rois: tracker.rois, cells: buffCells, hunt: huntDebug, rune: runeDebug, lie: lieDebug },
           [bmp],
         ),
       );
@@ -668,6 +801,11 @@ function startSession() {
   minimapAlerted = false;
   nearShots = 0;
   logRune({ type: "session", text: "start" });
+  if (settings.enabled.lie) lie.start();
+  lieNearShots = 0;
+  lastLieNearShotAt = -1e9;
+  prevNear = [];
+  logLie({ type: "session", text: "start" });
 }
 
 function stopSession() {
@@ -676,6 +814,8 @@ function stopSession() {
   hunt.stop();
   rune.stop();
   logRune({ type: "session", text: "stop" });
+  lie.stop();
+  logLie({ type: "session", text: "stop" });
   alerts.clearAll();
   health = null;
   session = "idle";
@@ -751,6 +891,7 @@ function snapshot(t: number): StatusSnapshot {
     hunting: huntStatus(t),
     calib: calibStatus(t),
     rune: runeStatus(t),
+    lie: lieStatus(t),
   };
 }
 
@@ -775,6 +916,7 @@ function diag(): DiagReport {
     damageModel,
     runeLog,
     minimapManual: manualMinimap,
+    lieLog,
   };
 }
 
@@ -812,7 +954,12 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
     case "settings": {
       const wasOn = settings.enabled.stop;
       const runeWasOn = settings.enabled.rune;
+      const lieWasOn = settings.enabled.lie;
       settings = m.settings;
+      if (session !== "idle" && lieWasOn !== settings.enabled.lie) {
+        if (settings.enabled.lie) lie.start();
+        else if (lie.stop() === "clear") alerts.clear("lie");
+      }
       if (session !== "idle" && runeWasOn !== settings.enabled.rune) {
         if (settings.enabled.rune) rune.start();
         else {

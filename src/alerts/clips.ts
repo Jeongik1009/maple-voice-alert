@@ -8,7 +8,7 @@ export interface ClipSlot {
   id: string;
   /** 이 칸에 녹음할 문장 */
   text: string;
-  group: "기본" | "스킬" | "버프 묶음" | "사냥 감시" | "룬" | "다음 단계";
+  group: "기본" | "스킬" | "버프 묶음" | "사냥 감시" | "룬" | "거짓말 탐지기";
   note?: string;
 }
 
@@ -28,7 +28,7 @@ export const CLIP_SLOTS: readonly ClipSlot[] = [
   { id: "stop", text: "사냥이 멈췄습니다", group: "사냥 감시" },
   { id: "rune", text: "룬이 생성되었습니다", group: "룬" },
   { id: "minimap", text: "미니맵을 찾지 못했습니다", group: "룬", note: "미니맵이 10초 넘게 안 보일 때 한 번" },
-  { id: "lie", text: "거짓말 탐지기! 거짓말 탐지기!", group: "다음 단계", note: "M4에서 사용" },
+  { id: "lie", text: "거짓말 탐지기! 거짓말 탐지기!", group: "거짓말 탐지기", note: "떠 있는 동안 반복. 다른 음성을 모두 끊습니다" },
 ];
 
 export const CLIP_IDS = new Set(CLIP_SLOTS.map((s) => s.id));

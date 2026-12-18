@@ -7,7 +7,7 @@ import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../storage/settings";
 import { makeZip, type ZipEntry } from "../storage/zip";
-import type { CellSample, DebugCell, DebugHunt, DebugRune, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
+import type { CellSample, DebugCell, DebugHunt, DebugLie, DebugRune, DiagReport, FromWorker, StatusSnapshot, ToWorker } from "../worker/protocol";
 import { loadDamageModel, saveDamageModel } from "../storage/damageModel";
 import { loadMinimapManual, sanitizeManual, saveMinimapManual } from "../storage/minimapManual";
 import type { ManualMinimap } from "../detectors/minimap/tracker";
@@ -28,6 +28,7 @@ export interface DebugFrame {
   cells: DebugCell[];
   hunt: DebugHunt | null;
   rune: DebugRune | null;
+  lie: DebugLie | null;
 }
 
 /** 미니맵 직접 지정 화면에 보여 줄 그림(게임 왼쪽 위). dx·dy: 그림 왼쪽 위가 게임 영역 왼쪽 위에서 떨어진 거리 */
@@ -467,7 +468,7 @@ export class Controller {
     const { alertShots, ...diag } = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M3 (ui v0.6)",
+      app: "maple-voice-alert M4 (ui v0.7)",
       templates: this.store.get().templates.map((t) => ({ cls: t.cls, user: t.user })),
       buffs: this.store.get().status?.buffs ?? [],
       userAgent: navigator.userAgent,

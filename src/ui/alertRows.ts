@@ -1,5 +1,5 @@
 import type { AlertKind, NumericKey, Settings } from "../storage/settings";
-import type { BuffStatus, HuntStatus, RuneStatus, StatusSnapshot } from "../worker/protocol";
+import type { BuffStatus, HuntStatus, LieStatus, RuneStatus, StatusSnapshot } from "../worker/protocol";
 import { KIND_OF } from "../detectors/buffbar/buffAlerts";
 import { BUFF_CLASSES, CLASS_NAME, type BuffClass } from "../detectors/buffbar/matcher";
 
@@ -49,7 +49,7 @@ export const READY: Record<AlertKind, boolean> = {
   potion: true,
   stop: true,
   rune: true,
-  lie: false,
+  lie: true,
 };
 
 export type Tone = "ok" | "warn" | "bad" | "off" | "info" | "";
@@ -127,6 +127,24 @@ export function runeText(r: RuneStatus | null): { text: string; tone: Tone; titl
   return { text: "없음", tone: "ok" };
 }
 
+const LIE_SHORT: Record<string, string> = {
+  COUNTDOWN_TEXT: "클릭형",
+  TEXT_CAPTCHA: "한글 입력형",
+  SENTENCE: "문장 고르기",
+  MUSHROOM: "비올레타 찾기",
+  LD_WINDOW: "LIE DETECTOR 창",
+};
+
+/** 거짓말 탐지기 판정 상태 글(알림 표·상태창 공통) */
+export function lieText(l: LieStatus | null): { text: string; tone: Tone; title?: string } {
+  if (!l) return { text: "감시 중", tone: "ok" };
+  if (l.state === "off") return { text: "꺼짐", tone: "off" };
+  if (l.state === "paused") return { text: "잠시 멈춤", tone: "warn", title: "게임 화면 문제가 풀리면 다시 봅니다" };
+  if (l.state === "present") return { text: `떴음 ${Math.floor(l.sinceSec ?? 0)}초`, tone: "bad", title: l.type ? LIE_SHORT[l.type] : undefined };
+  if (l.streak > 0) return { text: `확인 중 ${l.streak}/3`, tone: "warn", title: "3번 연속 보이면 알립니다" };
+  return { text: "없음", tone: "ok" };
+}
+
 export function rowStatus(kind: AlertKind, s: Settings, sessionOn: boolean, status: StatusSnapshot | null): { text: string; tone: Tone; title?: string } {
   if (!s.enabled[kind]) return { text: "꺼짐", tone: "off" };
   if (!READY[kind]) return { text: "준비 중", tone: "info", title: "다음 업데이트에서 인식합니다" };
@@ -142,5 +160,6 @@ export function rowStatus(kind: AlertKind, s: Settings, sessionOn: boolean, stat
   if (!sessionOn) return { text: "대기", tone: "" };
   if (kind === "stop") return huntText(status?.hunting ?? null, s.stopThresholdSec);
   if (kind === "rune") return runeText(status?.rune ?? null);
+  if (kind === "lie") return lieText(status?.lie ?? null);
   return { text: "감시 중", tone: "ok" };
 }

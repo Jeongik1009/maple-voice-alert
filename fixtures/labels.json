@@ -114,6 +114,15 @@
     "wiki_click_5x.png": { "type": "CLICK_5X", "lie_detector": true },
     "wiki_click_2x.png": { "type": "CLICK_2X", "lie_detector": true },
     "wiki_mushroom_order.png": { "type": "MUSHROOM_ORDER", "lie_detector": true },
-    "wiki_transparent_shape.png": { "type": "TRANSPARENT_SHAPE", "lie_detector": true }
+    "wiki_transparent_shape.png": { "type": "TRANSPARENT_SHAPE", "lie_detector": true },
+    "_user_note": "사용자 제공(2026-12-18). 캡션 띠 없음. 영상·캡처에서 잘라 원래 크기가 아닐 수 있음(notice만 실제 게임 화면 전체)",
+    "user_text_captcha.png": { "type": "TEXT_CAPTCHA", "lie_detector": true, "verified": true },
+    "user_click_5x.png": { "type": "CLICK_5X", "lie_detector": true, "verified": true },
+    "user_click_2x.png": { "type": "CLICK_2X", "lie_detector": true, "verified": true },
+    "user_mushroom_order.png": { "type": "MUSHROOM_ORDER", "lie_detector": true, "verified": true },
+    "user_sentence_select.png": { "type": "SENTENCE_SELECT", "lie_detector": true, "note": "올바른 문장 고르기(새 유형)", "verified": true },
+    "user_transparent_shape.png": { "type": "TRANSPARENT_SHAPE", "lie_detector": true, "verified": true },
+    "user_audio_keypad.png": { "type": "AUDIO_KEYPAD", "lie_detector": true, "note": "숫자 듣기(새 유형, LIE DETECTOR 창)", "verified": true },
+    "user_notice_ingame_1336x746.png": { "type": "NOTICE", "lie_detector": true, "note": "실제 게임 화면 전체. 오른쪽 아래 'N초 후 거짓말 탐지 미니게임이 시작됩니다' 안내 창", "verified": true }
   }
 }

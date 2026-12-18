@@ -51,3 +51,16 @@ describe("룬 상태 글(M3)", () => {
     expect(rowStatus("rune", { ...S, enabled: { ...S.enabled, rune: false } }, true, rune({})).text).toBe("꺼짐");
   });
 });
+
+describe("거짓말 탐지기 상태 글(M4)", () => {
+  const S = DEFAULT_SETTINGS;
+  const lie = (p: object) => status({ lie: { state: "none", sinceSec: null, type: null, streak: 0, ...p } as never });
+  it("없음 / 확인 중 n/3 / 떴음 n초 / 잠시 멈춤 / 꺼짐", () => {
+    expect(rowStatus("lie", S, true, lie({})).text).toBe("없음");
+    expect(rowStatus("lie", S, true, lie({ streak: 2 }))).toMatchObject({ text: "확인 중 2/3", tone: "warn" });
+    expect(rowStatus("lie", S, true, lie({ state: "present", sinceSec: 5.4, type: "LD_WINDOW" }))).toMatchObject({ text: "떴음 5초", tone: "bad", title: "LIE DETECTOR 창" });
+    expect(rowStatus("lie", S, true, lie({ state: "paused" })).text).toBe("잠시 멈춤");
+    expect(rowStatus("lie", S, false, lie({})).text).toBe("대기");
+    expect(rowStatus("lie", { ...S, enabled: { ...S.enabled, lie: false } }, true, lie({})).text).toBe("꺼짐");
+  });
+});

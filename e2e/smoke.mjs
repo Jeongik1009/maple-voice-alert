@@ -79,7 +79,7 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   const baseUrl = APP_URL ?? `http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`;
-  // 보통 화면: 아이콘 등록·목소리·사용 가이드는 숨기고, 기본 녹음 5개가 들어 있다
+  // 보통 화면: 아이콘 등록·목소리·사용 가이드는 숨기고, 기본 녹음 6개가 들어 있다
   {
     const plain = await ctx.newPage();
     await plain.goto(baseUrl);
@@ -92,11 +92,11 @@ try {
       guideBtn: [...document.querySelectorAll("nav button")].some((b) => b.textContent.includes("사용 가이드")),
       minimap: !!document.querySelector("details#minimap"),
     }));
-    await plain.waitForFunction(() => window.__mva.clipPlayer.list().length >= 5, null, { timeout: 5000 }).catch(() => {});
+    await plain.waitForFunction(() => window.__mva.clipPlayer.list().length >= 6, null, { timeout: 5000 }).catch(() => {});
     const builtIn = await plain.evaluate(() => window.__mva.clipPlayer.list().filter((c) => c.builtIn).map((c) => c.id).sort());
     check(
-      "보통 화면에서 아이콘 등록·목소리·상태창·사용 가이드 숨김, 기본 녹음 5개",
-      !hidden.icons && !hidden.voice && !hidden.clips && !hidden.guide && !hidden.guideBtn && hidden.minimap && builtIn.length === 5,
+      "보통 화면에서 아이콘 등록·목소리·상태창·사용 가이드 숨김, 기본 녹음 6개",
+      !hidden.icons && !hidden.voice && !hidden.clips && !hidden.guide && !hidden.guideBtn && hidden.minimap && builtIn.length === 6,
       `${JSON.stringify(hidden)} / ${builtIn.join(",")}`,
     );
     await plain.screenshot({ path: resolve(out, "page_plain.png"), fullPage: true });
@@ -264,7 +264,7 @@ try {
     const types = new Set(rep.worker.buffLog.map((e) => e.type));
     const shots = list.filter((n) => n.startsWith("alerts/"));
     const starts = rep.speech.filter((e) => e.type === "request" && /남았습니다|종료됩니다/.test(e.text));
-    check("진단 리포트 음성 기록에 녹음 재생이 '녹음 파일'로 남음", rep.speech.some((e) => e.voice === "녹음 파일" && e.text.includes("솔 야누스")) && rep.clips.filter((c) => c.name === "janus.wav").length === 2 && rep.clips.length === 6, JSON.stringify(rep.clips.map((c) => c.name)));
+    check("진단 리포트 음성 기록에 녹음 재생이 '녹음 파일'로 남음", rep.speech.some((e) => e.voice === "녹음 파일" && e.text.includes("솔 야누스")) && rep.clips.filter((c) => c.name === "janus.wav").length === 2 && rep.clips.length === 7, JSON.stringify(rep.clips.map((c) => c.name)));
     check(
       "진단 리포트에 버프 기록(처음 봄·확정·알림), 음성 기록, 알림 순간 버프창 그림",
       ["seen", "confirmed", "alert"].every((t) => types.has(t)) && starts.length >= 2 && shots.length >= 1,
@@ -534,6 +534,90 @@ try {
     );
   }
   await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_rune.png") });
+
+  // M4) 거짓말 탐지기: 04(게임 영역 x 1~1366, y 31~798) 가운데에 탐지기 그림을 붙인 프레임
+  {
+    const { createCanvas, loadImage } = createRequire(import.meta.url)("@napi-rs/canvas");
+    const { readFileSync, writeFileSync } = await import("node:fs");
+    const load = (p) => loadImage(readFileSync(resolve(root, p)));
+    const base = await load("fixtures/fullscreen/04_real_window_capture_1368x800.png");
+    const make = async (name, fixture, cap) => {
+      const im = await load(`fixtures/lie_detector/${fixture}.png`);
+      const cv = createCanvas(base.width, base.height);
+      const g = cv.getContext("2d");
+      g.drawImage(base, 0, 0);
+      const h0 = im.height - cap;
+      g.drawImage(im, 0, 0, im.width, h0, 684 - (im.width >> 1), 400 - (h0 >> 1), im.width, h0);
+      writeFileSync(resolve(out, name), cv.toBuffer("image/png"));
+    };
+    await make("04_lie_keypad.png", "user_audio_keypad", 0);
+    await make("04_lie_5x.png", "wiki_click_5x", 9);
+  }
+  const lieAlertOn = () => page.evaluate(() => !!window.__mva.store.get().status?.alerts.some((a) => a.key === "lie"));
+  await page.evaluate(() => {
+    const s = window.__mva.store.get().settings;
+    window.__mva.stopSession();
+    window.__mva.updateSettings({ enabled: { ...s.enabled, stop: false, rune: false, lie: true }, lieRepeatSec: 3 });
+  });
+  // 카운트다운 숫자가 그대로인 노란 글씨(같은 그림 반복)는 알리지 않는다: 숫자가 1초마다 바뀌어야 한다
+  await page.getByTestId("replay-files").setInputFiles([resolve(out, "04_lie_5x.png")]);
+  await page.waitForFunction(() => window.__mva.store.get().source?.label?.includes("04_lie_5x"), null, { timeout: 10000 });
+  await page.getByTestId("start").click();
+  await page.waitForTimeout(6000);
+  {
+    const st = await page.evaluate(() => window.__mva.store.get().status?.lie);
+    // 매 검사마다 후보로 보이되(연속 횟수 3 이상) 숫자가 그대로라 알리지 않아야 한다
+    check("클릭형(노란 글씨)이 계속 보여도 카운트다운 숫자가 안 바뀌면(멈춘 그림) 알리지 않음", !(await lieAlertOn()) && st?.state === "none" && st.streak >= 3, JSON.stringify(st));
+  }
+  // LIE DETECTOR 창(숫자 듣기) → 3번 연속(약 3초) 뒤 알림, 기본 녹음 '거탐 떴어요'. 먼저 평소 화면으로 연속 횟수를 비운다.
+  await page.getByTestId("replay-files").setInputFiles([f04]);
+  await page.waitForTimeout(2500);
+  await page.getByTestId("replay-files").setInputFiles([resolve(out, "04_lie_keypad.png")]);
+  await page.waitForFunction(() => window.__mva.store.get().source?.label?.includes("04_lie_keypad"), null, { timeout: 10000 });
+  await page.evaluate(() => {
+    window.__spoken.length = 0;
+    window.__played.length = 0;
+  });
+  const lieStart = await page.evaluate(() => performance.now());
+  await page.waitForFunction(() => window.__played.some((x) => x.src.includes("lie")), null, { timeout: 9000 }).catch(() => {});
+  {
+    const p = await page.evaluate(() => window.__played.filter((x) => x.src.includes("lie")).map((x) => x.at));
+    const dt = p.length ? (p[0] - lieStart) / 1000 : -1;
+    const said = await spoken();
+    check("LIE DETECTOR 창 → 약 3초 연속 확인 뒤 '거탐 떴어요'(기본 녹음)", dt >= 1.8 && dt <= 6 && !said.some((t) => t.includes("거짓말")), `${dt.toFixed(1)}초, 기계 음성 ${JSON.stringify(said)}`);
+  }
+  await page.waitForTimeout(500);
+  {
+    const hero = await pip.locator(".pip.tone-p0 .hero-word").textContent().catch(() => "");
+    check("상태창 가운데에 '거짓말 탐지기!' 경고", hero.includes("거짓말 탐지기"), hero);
+    await pip.screenshot({ path: resolve(out, "pip_lie.png") });
+  }
+  await page.waitForTimeout(3500);
+  check("떠 있는 동안 3초마다 반복", (await page.evaluate(() => window.__played.filter((x) => x.src.includes("lie")).length)) >= 2, `${await page.evaluate(() => window.__played.length)}번`);
+  await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_lie.png") });
+  // 사라지면 약 3초 뒤 해제
+  await page.getByTestId("replay-files").setInputFiles([f04]);
+  {
+    const t0 = await page.evaluate(() => performance.now());
+    await page.waitForFunction(() => !window.__mva.store.get().status?.alerts.some((a) => a.key === "lie"), null, { timeout: 9000 }).catch(() => {});
+    const dt = (await page.evaluate(() => performance.now())) - t0;
+    check("탐지기가 사라지면 약 3초 뒤 알림 해제", !(await lieAlertOn()) && dt >= 2000 && dt <= 6500, `${(dt / 1000).toFixed(1)}초`);
+  }
+  {
+    const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "진단 리포트 받기" }).click()]);
+    const zipPath = resolve(out, "diag_m4.zip");
+    await dl.saveAs(zipPath);
+    const { execFileSync } = await import("node:child_process");
+    const rep = JSON.parse(execFileSync("unzip", ["-p", zipPath, "report.json"]).toString());
+    const ll = rep.worker.lieLog;
+    const types = new Set(ll.map((e) => e.type));
+    check(
+      "진단 리포트에 탐지기 기록(후보·상태·알림)과 알림 순간 그림",
+      ["seen", "event", "alert"].every((t) => types.has(t)) && rep.alertShots.some((a) => a.text.startsWith("거짓말 탐지기 알림")),
+      `${[...types].join(",")} / 그림 ${rep.alertShots.filter((a) => a.text.includes("탐지기")).length}장`,
+    );
+  }
+  await page.evaluate(() => window.__mva.stopSession());
 
   // 새 버전 안내: 서버의 index.html 스크립트 이름이 바뀌면 안내 띠를 띄운다(자동 새로고침은 하지 않음)
   {

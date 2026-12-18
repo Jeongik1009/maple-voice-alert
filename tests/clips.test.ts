@@ -38,7 +38,7 @@ describe("녹음 파일 조각", () => {
   });
 
   it("기본 녹음: 야누스·파운틴·룬·버프·사냥 멈춤 칸이 있고 모두 등록 칸 이름이다", () => {
-    expect(BUILT_IN_CLIPS.map((c) => c.id).sort()).toEqual(["buffs", "rune", "skill:ERDA_FOUNTAIN", "skill:SOL_JANUS", "stop"]);
+    expect(BUILT_IN_CLIPS.map((c) => c.id).sort()).toEqual(["buffs", "lie", "rune", "skill:ERDA_FOUNTAIN", "skill:SOL_JANUS", "stop"]);
     for (const c of BUILT_IN_CLIPS) {
       expect(CLIP_IDS.has(c.id)).toBe(true);
       expect(c.durationSec).toBeGreaterThan(1);
