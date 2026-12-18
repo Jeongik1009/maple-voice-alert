@@ -24,6 +24,7 @@ export const CLIP_SLOTS: readonly ClipSlot[] = [
   { id: "name:WEALTH_POTION", text: "재물 획득의 비약", group: "버프 묶음" },
   { id: "name:SMALL_WEALTH_POTION", text: "소형 재물 획득의 비약", group: "버프 묶음" },
   { id: "buffs:end", text: "곧 종료됩니다", group: "버프 묶음", note: "버프 이름 조각 뒤에 이어서 틉니다" },
+  { id: "buffs", text: "버프 꺼져가요", group: "버프 묶음", note: "이름 조각이 모자라면 어떤 버프든 이 한 문장을 틉니다" },
   { id: "stop", text: "사냥이 멈췄습니다", group: "사냥 감시" },
   { id: "rune", text: "룬이 생성되었습니다", group: "룬" },
   { id: "minimap", text: "미니맵을 찾지 못했습니다", group: "룬", note: "미니맵이 10초 넘게 안 보일 때 한 번" },
@@ -36,8 +37,17 @@ export const CLIP_IDS = new Set(CLIP_SLOTS.map((s) => s.id));
 export const MAX_CLIP_BYTES = 3 * 1024 * 1024;
 export const MAX_CLIP_SEC = 10;
 
-/** 조각이 모두 있으면 그 목록, 아니면 null(기계 음성으로) */
+/** 조각 목록 안에서 "다른 방법"을 나누는 표시. ["name:A", "buffs:end", ALT, "buffs"] = A 조각 + 끝 조각, 안 되면 "buffs" 한 문장 */
+export const ALT = "|";
+
+/** 앞에서부터 조각이 모두 있는 첫 목록, 하나도 없으면 null(기계 음성으로) */
 export function resolveClips(clips: readonly string[] | undefined, available: ReadonlySet<string>): string[] | null {
   if (!clips || clips.length === 0) return null;
-  return clips.every((c) => available.has(c)) ? [...clips] : null;
+  let cur: string[] = [];
+  const options: string[][] = [cur];
+  for (const c of clips) {
+    if (c === ALT) options.push((cur = []));
+    else cur.push(c);
+  }
+  return options.find((o) => o.length > 0 && o.every((c) => available.has(c))) ?? null;
 }

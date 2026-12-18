@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { CLIP_IDS, CLIP_SLOTS, resolveClips } from "../src/alerts/clips";
+import { ALT, CLIP_IDS, CLIP_SLOTS, resolveClips } from "../src/alerts/clips";
+import { BUILT_IN_CLIPS } from "../src/alerts/builtInClips";
 import { AlertManager, type SpeechCommand } from "../src/alerts/AlertManager";
 import { FakeClock } from "../src/core/clock";
 import { BuffAlerter } from "../src/detectors/buffbar/buffAlerts";
@@ -25,8 +26,24 @@ describe("녹음 파일 조각", () => {
       ],
       DEFAULT_SETTINGS,
     );
-    expect(specs.map((s) => s.clips)).toEqual([["skill:SOL_JANUS"], ["name:EXP_COUPON_4X", "name:SMALL_WEALTH_POTION", "buffs:end"]]);
-    for (const s of specs) for (const c of s.clips!) expect(CLIP_IDS.has(c)).toBe(true);
+    expect(specs.map((s) => s.clips)).toEqual([["skill:SOL_JANUS"], ["name:EXP_COUPON_4X", "name:SMALL_WEALTH_POTION", "buffs:end", ALT, "buffs"]]);
+    for (const s of specs) for (const c of s.clips!) expect(c === ALT || CLIP_IDS.has(c)).toBe(true);
+  });
+
+  it("다른 방법(ALT): 이름 조각이 모두 있으면 그걸로, 아니면 한 문장 녹음, 그것도 없으면 기계 음성", () => {
+    const clips = ["name:WEALTH_POTION", "buffs:end", ALT, "buffs"];
+    expect(resolveClips(clips, new Set(["name:WEALTH_POTION", "buffs:end", "buffs"]))).toEqual(["name:WEALTH_POTION", "buffs:end"]);
+    expect(resolveClips(clips, new Set(["buffs"]))).toEqual(["buffs"]);
+    expect(resolveClips(clips, new Set(["buffs:end"]))).toBeNull();
+  });
+
+  it("기본 녹음: 야누스·파운틴·룬·버프·사냥 멈춤 칸이 있고 모두 등록 칸 이름이다", () => {
+    expect(BUILT_IN_CLIPS.map((c) => c.id).sort()).toEqual(["buffs", "rune", "skill:ERDA_FOUNTAIN", "skill:SOL_JANUS", "stop"]);
+    for (const c of BUILT_IN_CLIPS) {
+      expect(CLIP_IDS.has(c.id)).toBe(true);
+      expect(c.durationSec).toBeGreaterThan(1);
+      expect(c.durationSec).toBeLessThan(2);
+    }
   });
 
   it("화면 이상 경고 문장과 등록 칸 문장이 같다", () => {

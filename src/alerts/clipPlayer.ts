@@ -1,5 +1,6 @@
 import { CLIP_IDS, MAX_CLIP_BYTES, MAX_CLIP_SEC } from "./clips";
 import { deleteClip, listClips, putClip, type VoiceClip } from "../storage/db";
+import { BUILT_IN_CLIPS } from "./builtInClips";
 
 /**
  * 녹음 파일 재생기(메인 스레드). IndexedDB의 녹음을 object URL로 들고 있다가 조각을 차례로 튼다.
@@ -10,6 +11,8 @@ export interface ClipInfo {
   name: string;
   durationSec: number;
   url: string;
+  /** 사이트에 같이 실린 기본 녹음(내 녹음 파일이 없을 때 씀) */
+  builtIn?: boolean;
 }
 
 export class ClipPlayer {
@@ -26,13 +29,15 @@ export class ClipPlayer {
     return [...this.clips.values()];
   }
 
+  /** 기본 녹음을 먼저 깔고, 내 녹음 파일이 있으면 그 칸을 덮는다 */
   async load() {
-    for (const c of this.clips.values()) URL.revokeObjectURL(c.url);
+    for (const c of this.clips.values()) if (!c.builtIn) URL.revokeObjectURL(c.url);
     this.clips.clear();
+    for (const b of BUILT_IN_CLIPS) this.clips.set(b.id, { ...b, builtIn: true });
     try {
       for (const c of await listClips()) this.add(c);
     } catch {
-      /* IndexedDB 사용 불가: 녹음 없이 기계 음성만 */
+      /* IndexedDB 사용 불가: 기본 녹음과 기계 음성만 */
     }
   }
 
@@ -49,15 +54,19 @@ export class ClipPlayer {
     const clip: VoiceClip = { id, name: file.name, durationSec, audio: file, createdAt: Date.now() };
     await putClip(clip);
     const old = this.clips.get(id);
-    if (old) URL.revokeObjectURL(old.url);
+    if (old && !old.builtIn) URL.revokeObjectURL(old.url);
     this.add(clip);
   }
 
+  /** 내 녹음 파일을 지운다. 그 칸에 기본 녹음이 있으면 기본 녹음으로 돌아간다. */
   async remove(id: string) {
-    await deleteClip(id);
     const old = this.clips.get(id);
-    if (old) URL.revokeObjectURL(old.url);
+    if (!old || old.builtIn) return;
+    await deleteClip(id);
+    URL.revokeObjectURL(old.url);
     this.clips.delete(id);
+    const b = BUILT_IN_CLIPS.find((x) => x.id === id);
+    if (b) this.clips.set(id, { ...b, builtIn: true });
   }
 
   /**

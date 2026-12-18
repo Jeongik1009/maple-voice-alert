@@ -1,3 +1,4 @@
+import { ALT } from "../../alerts/clips";
 import type { AlertSpec } from "../../alerts/AlertManager";
 import type { AlertKind, Settings } from "../../storage/settings";
 import { CLASS_NAME, type BuffClass } from "./matcher";
@@ -76,7 +77,8 @@ export class BuffAlerter {
         priority: 5,
         text: `${group.map((t) => CLASS_NAME[t.cls]).join(", ")} 곧 종료됩니다`,
         maxWaitSec: BUFF_MAX_WAIT,
-        clips: [...group.map((t) => `name:${t.cls}`), "buffs:end"],
+        // 이름 조각을 모두 녹음해 두었으면 그걸로, 아니면 "버프 꺼져가요" 한 문장(기본 녹음)
+        clips: [...group.map((t) => `name:${t.cls}`), "buffs:end", ALT, "buffs"],
       });
     }
     return out;

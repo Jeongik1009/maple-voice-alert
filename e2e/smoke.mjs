@@ -78,7 +78,32 @@ try {
   const page = await ctx.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
-  await page.goto(APP_URL ?? `http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`);
+  const baseUrl = APP_URL ?? `http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`;
+  // 보통 화면: 아이콘 등록·목소리·사용 가이드는 숨기고, 기본 녹음 5개가 들어 있다
+  {
+    const plain = await ctx.newPage();
+    await plain.goto(baseUrl);
+    await plain.waitForSelector("#alerts-title");
+    const hidden = await plain.evaluate(() => ({
+      icons: !!document.querySelector("details#icons"),
+      voice: !!document.getElementById("voice-title"),
+      clips: !!document.querySelector("details#clips"),
+      guide: !!document.querySelector("details#guide"),
+      guideBtn: [...document.querySelectorAll("nav button")].some((b) => b.textContent.includes("사용 가이드")),
+      minimap: !!document.querySelector("details#minimap"),
+    }));
+    await plain.waitForFunction(() => window.__mva.clipPlayer.list().length >= 5, null, { timeout: 5000 }).catch(() => {});
+    const builtIn = await plain.evaluate(() => window.__mva.clipPlayer.list().filter((c) => c.builtIn).map((c) => c.id).sort());
+    check(
+      "보통 화면에서 아이콘 등록·목소리·상태창·사용 가이드 숨김, 기본 녹음 5개",
+      !hidden.icons && !hidden.voice && !hidden.clips && !hidden.guide && !hidden.guideBtn && hidden.minimap && builtIn.length === 5,
+      `${JSON.stringify(hidden)} / ${builtIn.join(",")}`,
+    );
+    await plain.screenshot({ path: resolve(out, "page_plain.png"), fullPage: true });
+    await plain.close();
+  }
+  // 아래 점검은 숨긴 칸도 쓰므로 ?advanced 로 연다
+  await page.goto(`${baseUrl}?advanced`);
   // 앞쪽 점검(M0·M1)은 정지 화면을 오래 틀기 때문에 사냥 멈춤 알림을 꺼 두고, 뒤에서(M2) 따로 점검한다.
   await page.evaluate(() => window.__mva.updateSettings({ enabled: { ...window.__mva.store.get().settings.enabled, stop: false } }));
   await page.screenshot({ path: resolve(out, "page_initial.png"), fullPage: true });
@@ -170,7 +195,7 @@ try {
   await pip.screenshot({ path: resolve(out, "pip_dark.png") });
   await page.getByRole("radio", { name: "라이트" }).click();
 
-  // 녹음 파일: 야누스 문장에 녹음을 넣는다. 쿠폰 묶음은 "곧 종료됩니다" 조각이 없으므로 기계 음성으로 말해야 한다.
+  // 녹음 파일: 야누스 문장에 내 녹음을 넣는다. 쿠폰 묶음은 "곧 종료됩니다" 조각이 없으므로 기본 녹음 "버프 꺼져가요"를 튼다.
   {
     const { writeFileSync } = await import("node:fs");
     const rate = 8000, n = rate / 2;
@@ -221,10 +246,12 @@ try {
   // 02(6초) → 03(6초)까지만 본다. 03 → 02로 되돌아가면 값이 늘어 '갱신'이 되므로 그 전에 센다.
   await page.waitForTimeout(Math.max(0, 11000 - (Date.now() - m1Start)));
   const said = await spoken();
-  const played = await page.evaluate(() => window.__played.length);
-  check("야누스 N=90 → 녹음 파일로 한 번만(기계 음성 없음)", played === 1 && !said.some((t) => t.includes("솔 야누스")), `녹음 ${played}번, 기계 음성 ${JSON.stringify(said)}`);
-  check("쿠폰 N=320 → 조각이 모자라 기계 음성으로 '경험치 3배 쿠폰 곧 종료됩니다' 한 번", said.filter((t) => t === "경험치 3배 쿠폰 곧 종료됩니다").length === 1, JSON.stringify(said));
-  check("02 → 03 사이 다른 알림 없음(오인식 없음)", said.length === 1, JSON.stringify(said));
+  const playedSrc = await page.evaluate(() => window.__played.map((x) => x.src));
+  const mine = playedSrc.filter((x) => x.startsWith("blob:")).length;
+  const buffClip = playedSrc.filter((x) => /\/buffs[-.][^/]*\.mp3$/.test(x)).length;
+  check("야누스 N=90 → 내 녹음 파일로 한 번만(기계 음성 없음)", mine === 1 && !said.some((t) => t.includes("솔 야누스")), `내 녹음 ${mine}번, 기계 음성 ${JSON.stringify(said)}`);
+  check("쿠폰 N=320 → 이름 조각이 모자라 기본 녹음 '버프 꺼져가요' 한 번(기계 음성 없음)", buffClip === 1 && !said.some((t) => t.includes("쿠폰")), JSON.stringify(playedSrc.map((x) => x.split("/").pop())));
+  check("02 → 03 사이 다른 알림 없음(오인식 없음)", said.length === 0 && playedSrc.length === 2, `${JSON.stringify(said)} / 재생 ${playedSrc.length}`);
 
   // 진단 리포트: 버프 기록·음성 기록·알림 순간 버프창 그림이 들어 있다(점수 매기기용)
   {
@@ -237,7 +264,7 @@ try {
     const types = new Set(rep.worker.buffLog.map((e) => e.type));
     const shots = list.filter((n) => n.startsWith("alerts/"));
     const starts = rep.speech.filter((e) => e.type === "request" && /남았습니다|종료됩니다/.test(e.text));
-    check("진단 리포트 음성 기록에 녹음 재생이 '녹음 파일'로 남음", rep.speech.some((e) => e.voice === "녹음 파일" && e.text.includes("솔 야누스")) && rep.clips.length === 2, JSON.stringify(rep.clips));
+    check("진단 리포트 음성 기록에 녹음 재생이 '녹음 파일'로 남음", rep.speech.some((e) => e.voice === "녹음 파일" && e.text.includes("솔 야누스")) && rep.clips.filter((c) => c.name === "janus.wav").length === 2 && rep.clips.length === 6, JSON.stringify(rep.clips.map((c) => c.name)));
     check(
       "진단 리포트에 버프 기록(처음 봄·확정·알림), 음성 기록, 알림 순간 버프창 그림",
       ["seen", "confirmed", "alert"].every((t) => types.has(t)) && starts.length >= 2 && shots.length >= 1,

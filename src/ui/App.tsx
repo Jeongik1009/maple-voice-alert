@@ -13,6 +13,12 @@ import { fmtMs, layoutText, sessionText, visibleAlerts } from "./StatusView";
 import { useStore } from "./store";
 import { applyTheme, onSystemThemeChange } from "./theme";
 
+/**
+ * 화면을 단순하게: 아이콘 등록, 목소리·상태창(내 녹음 파일 포함), 사용 가이드는 기능은 그대로 두고 화면에서 숨긴다.
+ * 주소 뒤에 ?advanced 를 붙이면 보인다(점검·개발용).
+ */
+export const ADVANCED = typeof location !== "undefined" && new URLSearchParams(location.search).has("advanced");
+
 // ---------------------------------------------------------------- 작은 부품
 
 /** −/+ 버튼이 달린 숫자 칸. 손으로 입력해도 된다. */
@@ -117,9 +123,11 @@ function Masthead({ c, onPip }: { c: Controller; onPip: () => void }) {
           <ToolButton icon="pip" onClick={onPip}>
             {st.pipOpen ? "상태창 열림" : "상태창 열기"}
           </ToolButton>
-          <ToolButton icon="help" onClick={showGuide}>
-            사용 가이드
-          </ToolButton>
+          {ADVANCED && (
+            <ToolButton icon="help" onClick={showGuide}>
+              사용 가이드
+            </ToolButton>
+          )}
           <ToolButton icon="download" onClick={() => c.downloadDiagnostics()}>
             진단 리포트
           </ToolButton>
@@ -352,7 +360,7 @@ function AlertsPanel({ c }: { c: Controller }) {
           </>
         }
       />
-      <IconRegistry c={c} />
+      {ADVANCED && <IconRegistry c={c} />}
       <AlertTable
         c={c}
         title="사냥 감시"
@@ -791,6 +799,7 @@ function ClipPanel({ c }: { c: Controller }) {
   const st = useStore(c.store);
   const byId = new Map(st.clips.map((x) => [x.id, x]));
   const n = CLIP_SLOTS.filter((x) => byId.has(x.id)).length;
+  // 기본 녹음: 야누스·파운틴·룬·버프·사냥 멈춤. 지우기(×)는 내 녹음 파일만, 지우면 기본 녹음으로 돌아간다
   return (
     <details class="block registry clips" id="clips">
       <summary class="block-head">
@@ -802,8 +811,8 @@ function ClipPanel({ c }: { c: Controller }) {
       </summary>
       <div class="registry-body">
         <p class="hint">
-          문장마다 직접 만든 음성 파일을 넣으세요(한 파일 {MAX_CLIP_SEC}초 이하). 버프 묶음 알림은 <b>버프 이름 조각 + "곧 종료됩니다"</b>를 이어서 틀며,
-          조각이 하나라도 없으면 그 문장 전체를 기계 음성으로 말합니다. 볼륨은 위의 음성 볼륨을 따릅니다.
+          문장마다 직접 만든 음성 파일을 넣으세요(한 파일 {MAX_CLIP_SEC}초 이하). 야누스·파운틴·룬·버프·사냥 멈춤은 기본 녹음이 들어 있고, 파일을 넣으면 내 녹음으로 바뀝니다.
+          버프 묶음 알림은 <b>버프 이름 조각 + "곧 종료됩니다"</b>가 모두 있으면 이어서 틀고, 아니면 "버프 꺼져가요" 한 문장을 틉니다. 볼륨은 위의 음성 볼륨을 따릅니다.
         </p>
         <table class="rows tpl-table">
           <thead>
@@ -830,7 +839,7 @@ function ClipPanel({ c }: { c: Controller }) {
                   <td>
                     {clip ? (
                       <span class="clip-file">
-                        <span class="chip ok">녹음</span> {clip.name} · {clip.durationSec.toFixed(1)}초
+                        <span class={`chip ${clip.builtIn ? "" : "ok"}`}>{clip.builtIn ? "기본 녹음" : "내 녹음"}</span> {clip.name} · {clip.durationSec.toFixed(1)}초
                       </span>
                     ) : (
                       <span class="chip">기계 음성</span>
@@ -854,7 +863,7 @@ function ClipPanel({ c }: { c: Controller }) {
                       <button disabled={!clip} onClick={() => c.previewClip(slot.id)} aria-label={`${slot.text} 들어 보기`}>
                         <Icon name="play" size={14} />
                       </button>
-                      <button class="ghost" disabled={!clip} onClick={() => c.removeClip(slot.id)} aria-label={`${slot.text} 녹음 지우기`}>
+                      <button class="ghost" disabled={!clip || clip.builtIn} onClick={() => c.removeClip(slot.id)} aria-label={`${slot.text} 녹음 지우기`}>
                         <Icon name="x" size={14} />
                       </button>
                     </div>
@@ -1034,8 +1043,8 @@ export function App({ c }: { c: Controller }) {
         <SessionBar c={c} onPip={pip} />
         <AlertsPanel c={c} />
         <ScreenPanel c={c} />
-        <VoicePanel c={c} />
-        <Guide />
+        {ADVANCED && <VoicePanel c={c} />}
+        {ADVANCED && <Guide />}
         <Diagnostics c={c} />
         <footer class="foot">화면을 읽고 소리만 냅니다 · 게임 입력 없음 · 서버 없음</footer>
       </main>
