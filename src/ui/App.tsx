@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { BUFF_CLASSES, CLASS_NAME, isBuffClass, type BuffClass } from "../detectors/buffbar/matcher";
 import { GUIDE_URL } from "../storage/templates";
+import { CLIP_SLOTS, MAX_CLIP_SEC } from "../alerts/clips";
 import type { CellSample } from "../worker/protocol";
 import { SETTING_META, type NumericKey, type ThemeSetting } from "../storage/settings";
 import { BUFF_ROWS, remainText, rowStatus, SKILL_ROWS, WATCH_ROWS, type AlertRow } from "./alertRows";
@@ -414,8 +415,8 @@ function IconRegistry({ c }: { c: Controller }) {
       </summary>
       <div class="registry-body">
         <p class="hint">
-          야누스·파운틴·3배 쿠폰·재획비는 기본 견본이 들어 있습니다. <b>4배 쿠폰</b>과 <b>소형 재획비</b>는 그 버프를 켠 상태에서 아래
-          "지금 화면에서 고르기"로 한 번 등록해 주세요. 인식이 잘 안 되는 아이콘도 다시 등록하면 내 견본을 먼저 씁니다.
+          6종 모두 기본 견본이 들어 있어 따로 등록하지 않아도 됩니다. 어떤 아이콘이 잘 인식되지 않으면 그 버프를 켠 상태에서 아래
+          "지금 화면에서 고르기"로 다시 등록하세요. 내 견본을 먼저 씁니다.
         </p>
         <table class="rows tpl-table">
           <thead>
@@ -594,7 +595,92 @@ function VoicePanel({ c }: { c: Controller }) {
           </div>
         ))}
       </div>
+      <ClipPanel c={c} />
     </section>
+  );
+}
+
+// ---------------------------------------------------------------- 내 녹음 파일
+
+function ClipPanel({ c }: { c: Controller }) {
+  const st = useStore(c.store);
+  const byId = new Map(st.clips.map((x) => [x.id, x]));
+  const n = CLIP_SLOTS.filter((x) => byId.has(x.id)).length;
+  return (
+    <details class="block registry clips" id="clips">
+      <summary class="block-head">
+        <h3>내 녹음 파일</h3>
+        <span class="badge">
+          {n}/{CLIP_SLOTS.length}개
+        </span>
+        <Tip text="문장마다 녹음 파일(mp3·wav·m4a·ogg)을 넣으면 기계 음성 대신 그 파일을 틉니다. 파일이 없는 문장은 기계 음성으로 말합니다." />
+      </summary>
+      <div class="registry-body">
+        <p class="hint">
+          문장마다 직접 만든 음성 파일을 넣으세요(한 파일 {MAX_CLIP_SEC}초 이하). 버프 묶음 알림은 <b>버프 이름 조각 + "곧 종료됩니다"</b>를 이어서 틀며,
+          조각이 하나라도 없으면 그 문장 전체를 기계 음성으로 말합니다. 볼륨은 위의 음성 볼륨을 따릅니다.
+        </p>
+        <table class="rows tpl-table">
+          <thead>
+            <tr>
+              <th>문장</th>
+              <th>파일</th>
+              <th class="c-clip-act">
+                <span class="sr-only">동작</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {CLIP_SLOTS.map((slot) => {
+              const clip = byId.get(slot.id);
+              return (
+                <tr key={slot.id} data-testid={`clip-${slot.id}`}>
+                  <td>
+                    <span class="item-name">{slot.text}</span>
+                    <span class="item-sub">
+                      {slot.group}
+                      {slot.note ? ` · ${slot.note}` : ""}
+                    </span>
+                  </td>
+                  <td>
+                    {clip ? (
+                      <span class="clip-file">
+                        <span class="chip ok">녹음</span> {clip.name} · {clip.durationSec.toFixed(1)}초
+                      </span>
+                    ) : (
+                      <span class="chip">기계 음성</span>
+                    )}
+                  </td>
+                  <td class="c-clip-act">
+                    <div class="clip-actions">
+                      <label class="button outline file-btn">
+                        <input
+                          type="file"
+                          accept="audio/*"
+                          data-testid={`clip-file-${slot.id}`}
+                          onChange={(e) => {
+                            const el = e.target as HTMLInputElement;
+                            const f = el.files?.[0];
+                            if (f) void c.saveClip(slot.id, f).finally(() => (el.value = ""));
+                          }}
+                        />
+                        {clip ? "바꾸기" : "파일 넣기"}
+                      </label>
+                      <button disabled={!clip} onClick={() => c.previewClip(slot.id)} aria-label={`${slot.text} 들어 보기`}>
+                        <Icon name="play" size={14} />
+                      </button>
+                      <button class="ghost" disabled={!clip} onClick={() => c.removeClip(slot.id)} aria-label={`${slot.text} 녹음 지우기`}>
+                        <Icon name="x" size={14} />
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </details>
   );
 }
 

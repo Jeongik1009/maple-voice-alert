@@ -7,6 +7,8 @@ import janusUrl from "../detectors/buffbar/defaults/sol_janus.png";
 import erdaUrl from "../detectors/buffbar/defaults/erda_fountain.png";
 import coupon3Url from "../detectors/buffbar/defaults/exp_coupon_3x.png";
 import wealthUrl from "../detectors/buffbar/defaults/wealth_potion.png";
+import coupon4Url from "../detectors/buffbar/defaults/exp_coupon_4x.png";
+import smallWealthUrl from "../detectors/buffbar/defaults/small_wealth_potion.png";
 import refJanus from "../../fixtures/buff_icons/reference/sol_janus.png";
 import refErda from "../../fixtures/buff_icons/reference/erda_fountain.png";
 import refCoupon3 from "../../fixtures/buff_icons/reference/exp_coupon_3x.png";
@@ -16,7 +18,7 @@ import refSmallWealth from "../../fixtures/buff_icons/reference/small_wealth_pot
 
 /**
  * 버프 아이콘 견본(FR-10.2).
- * - 기본 견본: 앱에 들어 있는 4종(fixture 02에서 원본 크기로 자름).
+ * - 기본 견본: 앱에 들어 있는 6종(fixture 02와 사용자가 게임에서 자른 아이콘, 원본 크기).
  * - 사용자 견본: "아이콘 등록"에서 실제 화면 칸을 원본 크기(30×30) 그대로 IndexedDB에 저장. 같은 분류는 사용자 견본이 우선.
  * - 안내 그림: 사용자가 보내 준 확대 아이콘. 비교에는 쓰지 않고 "이렇게 생긴 아이콘을 고르세요" 안내로만 보여 준다.
  */
@@ -25,6 +27,8 @@ const DEFAULT_URL: Record<keyof typeof DEFAULT_FILES, string> = {
   ERDA_FOUNTAIN: erdaUrl,
   EXP_COUPON_3X: coupon3Url,
   WEALTH_POTION: wealthUrl,
+  EXP_COUPON_4X: coupon4Url,
+  SMALL_WEALTH_POTION: smallWealthUrl,
 };
 
 export const GUIDE_URL: Record<BuffClass, string> = {

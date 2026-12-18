@@ -4,8 +4,11 @@
  * - 음성 목록은 비동기로 오므로 voiceschanged를 처리한다.
  * - Chromium에서 onend가 안 오거나 멈추는 문제에 대비해 길이 기반 watchdog: cancel() 후 한 번 다시 말한다.
  * - 기본 목소리는 자연스러운 온라인 음성(SunHi). 온라인 음성이 실패하면(인터넷 끊김 등) 오프라인 음성으로 다시 말한다.
+ * - 녹음 파일(clips)이 모두 등록된 문장은 녹음을 튼다. 재생에 실패하면 같은 문장을 기계 음성으로 말한다.
  */
 import { pickOfflineVoice, pickVoice, rankKoreanVoices } from "./voices";
+import { resolveClips } from "./clips";
+import type { ClipPlayer } from "./clipPlayer";
 
 export interface SpeakerOptions {
   rate: number;
@@ -20,8 +23,13 @@ export class Speaker {
   /** 진단용 기록: 요청·실제 시작·끝·오류·다시 말하기(시각은 Date.now()) */
   onLog: (e: SpeechLogEntry) => void = () => {};
   onVoices: (v: SpeechSynthesisVoice[]) => void = () => {};
+  /** 지금 녹음을 트는 중인 알림 id(없으면 null) */
+  private clipId: number | null = null;
 
-  constructor(private opts: SpeakerOptions) {
+  constructor(
+    private opts: SpeakerOptions,
+    private player: ClipPlayer | null = null,
+  ) {
     if (!Speaker.supported()) return;
     const load = () => {
       this.voices = speechSynthesis.getVoices();
@@ -37,6 +45,7 @@ export class Speaker {
 
   setOptions(o: SpeakerOptions) {
     this.opts = o;
+    if (this.player) this.player.volume = o.volume;
   }
 
   /** 한국어 음성(추천 순). */
@@ -56,8 +65,8 @@ export class Speaker {
   }
 
   /** AlertManager를 거치지 않는 안내 음성(세션 시작 확인, 음성 테스트). */
-  say(text: string) {
-    this.speak(0, text);
+  say(text: string, clips?: string[]) {
+    this.speak(0, text, clips);
   }
 
   /** 설정 화면의 "들어 보기": 고른 목소리로 바로 말한다. */
@@ -69,7 +78,45 @@ export class Speaker {
     this.opts = { ...this.opts, voiceURI: prev };
   }
 
-  speak(id: number, text: string, retried = false) {
+  /** 알림 한 문장. 녹음 조각이 모두 있으면 녹음, 아니면 기계 음성. */
+  speak(id: number, text: string, clips?: string[]) {
+    const r = this.player ? resolveClips(clips, this.player.available) : null;
+    if (!r || !this.player) {
+      this.speakTts(id, text, false);
+      return;
+    }
+    this.finishCurrent(false);
+    if (Speaker.supported()) speechSynthesis.cancel();
+    this.player.stop();
+    this.clipId = id;
+    const log = (type: SpeechLogEntry["type"], extra: Partial<SpeechLogEntry> = {}) =>
+      this.onLog({ at: Date.now(), type, id, text, voice: "녹음 파일", ...extra });
+    log("request");
+    this.player.play(
+      r,
+      (ok) => {
+        if (this.clipId !== id) return;
+        this.clipId = null;
+        if (ok) {
+          log("end");
+          if (id !== 0) this.onEnded(id);
+        } else {
+          log("error", { error: "녹음 재생 실패 → 기계 음성" });
+          this.speakTts(id, text, false);
+        }
+      },
+      () => log("start"),
+    );
+  }
+
+  private stopClip() {
+    if (this.clipId === null) return;
+    this.clipId = null;
+    this.player?.stop();
+  }
+
+  private speakTts(id: number, text: string, retried: boolean) {
+    this.stopClip();
     if (!Speaker.supported()) {
       this.onEnded(id);
       return;
@@ -101,7 +148,7 @@ export class Speaker {
       if (!retried && e.error !== "interrupted" && e.error !== "canceled") {
         clearTimeout(this.current.timer);
         this.current = null;
-        this.speak(id, text, true);
+        this.speakTts(id, text, true);
       } else done();
     };
     // 글자당 약 0.25초 + 여유. 넘기면 멈춘 것으로 본다.
@@ -111,7 +158,7 @@ export class Speaker {
       log("timeout");
       if (!this.current.retried) {
         speechSynthesis.cancel();
-        this.speak(id, text, true);
+        this.speakTts(id, text, true);
       } else this.finishCurrent(true);
     }, limit);
     this.current = { id, u, retried, timer };
@@ -121,6 +168,7 @@ export class Speaker {
   }
 
   cancel() {
+    this.stopClip();
     if (!Speaker.supported()) return;
     this.finishCurrent(false);
     speechSynthesis.cancel();

@@ -35,7 +35,7 @@ describe("BuffBarEngine", () => {
       ["SOL_JANUS", 81],
       ["WEALTH_POTION", 3900],
     ]);
-    expect(e.missing()).toEqual(["EXP_COUPON_4X", "SMALL_WEALTH_POTION"]);
+    expect(e.missing()).toEqual([]);
   });
 
   it("02 → 03 재생: 야누스 N=90이면 한 번, 쿠폰 N=320이면 한 번 말한다", async () => {

@@ -1,10 +1,11 @@
 /**
  * IndexedDB 저장소.
  * - frames: 의심 프레임·수동 저장 프레임(PNG Blob). 최대 개수를 넘으면 오래된 것부터 지운다(FR-11.2).
- * - templates: 버프 아이콘 템플릿(M1 "템플릿 등록"에서 사용). M0에서는 저장소만 만든다.
+ * - templates: 버프 아이콘 템플릿(M1 "아이콘 등록").
+ * - clips: 알림 녹음 파일(내 목소리). 칸 이름(src/alerts/clips.ts)이 키. v2에서 추가.
  */
 const DB_NAME = "maple-voice-alert";
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 export interface SavedFrame {
   id?: number;
@@ -13,6 +14,16 @@ export interface SavedFrame {
   width: number;
   height: number;
   png: Blob;
+}
+
+export interface VoiceClip {
+  /** 칸 이름(예: "skill:SOL_JANUS") */
+  id: string;
+  /** 원래 파일 이름(보기용) */
+  name: string;
+  durationSec: number;
+  audio: Blob;
+  createdAt: number;
 }
 
 export interface IconTemplate {
@@ -33,6 +44,7 @@ function open(): Promise<IDBDatabase> {
       const db = req.result;
       if (!db.objectStoreNames.contains("frames")) db.createObjectStore("frames", { keyPath: "id", autoIncrement: true });
       if (!db.objectStoreNames.contains("templates")) db.createObjectStore("templates", { keyPath: "id" });
+      if (!db.objectStoreNames.contains("clips")) db.createObjectStore("clips", { keyPath: "id" });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -47,7 +59,7 @@ function wrap<T>(r: IDBRequest<T>): Promise<T> {
   });
 }
 
-async function store(name: "frames" | "templates", mode: IDBTransactionMode) {
+async function store(name: "frames" | "templates" | "clips", mode: IDBTransactionMode) {
   return (await open()).transaction(name, mode).objectStore(name);
 }
 
@@ -82,4 +94,16 @@ export async function listTemplates(): Promise<IconTemplate[]> {
 
 export async function deleteTemplate(id: string): Promise<void> {
   await wrap((await store("templates", "readwrite")).delete(id));
+}
+
+export async function putClip(c: VoiceClip): Promise<void> {
+  await wrap((await store("clips", "readwrite")).put(c));
+}
+
+export async function listClips(): Promise<VoiceClip[]> {
+  return wrap((await store("clips", "readonly")).getAll()) as Promise<VoiceClip[]>;
+}
+
+export async function deleteClip(id: string): Promise<void> {
+  await wrap((await store("clips", "readwrite")).delete(id));
 }

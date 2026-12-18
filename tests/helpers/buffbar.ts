@@ -59,6 +59,32 @@ export const CELL_CLASS: Record<FixtureKey, Record<number, string>> = {
 /** 기본 견본을 자르는 곳: fixture 02의 칸 번호(원본 크기 그대로). */
 export const DEFAULT_TEMPLATE_CELLS = { SOL_JANUS: 2, ERDA_FOUNTAIN: 1, EXP_COUPON_3X: 26, WEALTH_POTION: 29 } as const;
 
+/**
+ * 사용자가 게임에서 자른 아이콘(fixtures/buff_icons/ingame) → 칸 안쪽 30×30 위치.
+ * 안쪽 (x, y) = 자른 그림 (x + ox, y + oy). 맞춘 근거:
+ * - 4배 쿠폰: 오른쪽 위 "x" 표식이 3배 쿠폰 견본의 "x"와 픽셀 단위로 겹치는 위치(-2, +1), 위 외곽선 다음 줄이 안쪽 0줄.
+ * - 소형 재획비: 위 외곽선·둥근 모서리가 4배 쿠폰 그림보다 1px 오른쪽 → (-1, +1).
+ */
+export const INGAME_TEMPLATES = {
+  EXP_COUPON_4X: { file: "buff_icons/ingame/exp_coupon_4x_28min.png", ox: -2, oy: 1 },
+  SMALL_WEALTH_POTION: { file: "buff_icons/ingame/small_wealth_potion_27min.png", ox: -1, oy: 1 },
+} as const;
+
+/** 자른 아이콘에서 칸 안쪽 30×30을 만든다. 그림 밖은 투명. */
+export async function ingameInner(k: keyof typeof INGAME_TEMPLATES): Promise<Img> {
+  const { file, ox, oy } = INGAME_TEMPLATES[k];
+  const src = await loadFixture(file);
+  const data = new Uint8ClampedArray(30 * 30 * 4);
+  for (let y = 0; y < 30; y++)
+    for (let x = 0; x < 30; x++) {
+      const sx = x + ox;
+      const sy = y + oy;
+      if (sx < 0 || sy < 0 || sx >= src.width || sy >= src.height) continue;
+      for (let c = 0; c < 4; c++) data[(y * 30 + x) * 4 + c] = src.data[(sy * src.width + sx) * 4 + c];
+    }
+  return { data, width: 30, height: 30 };
+}
+
 /** 앱에 넣는 기본 견본 PNG(src/detectors/buffbar/defaults)를 Node에서 읽는다. */
 export async function loadDefaultTemplates(): Promise<Template[]> {
   const dir = resolve(dirname(fileURLToPath(import.meta.url)), "../../src/detectors/buffbar/defaults");

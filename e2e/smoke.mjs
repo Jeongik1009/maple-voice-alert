@@ -67,6 +67,13 @@ try {
       },
     };
     Object.defineProperty(window, "speechSynthesis", { value: fake, configurable: true });
+    // 녹음 파일 재생: 실제 소리 대신 기록만 하고 0.3초 뒤 끝났다고 알린다
+    window.__played = [];
+    HTMLMediaElement.prototype.play = function () {
+      window.__played.push({ at: performance.now(), src: this.src });
+      setTimeout(() => this.dispatchEvent(new Event("ended")), 300);
+      return Promise.resolve();
+    };
   });
   const page = await ctx.newPage();
   const errors = [];
@@ -161,10 +168,32 @@ try {
   await pip.screenshot({ path: resolve(out, "pip_dark.png") });
   await page.getByRole("radio", { name: "라이트" }).click();
 
+  // 녹음 파일: 야누스 문장에 녹음을 넣는다. 쿠폰 묶음은 "곧 종료됩니다" 조각이 없으므로 기계 음성으로 말해야 한다.
+  {
+    const { writeFileSync } = await import("node:fs");
+    const rate = 8000, n = rate / 2;
+    const wav = Buffer.alloc(44 + n * 2);
+    wav.write("RIFF", 0); wav.writeUInt32LE(36 + n * 2, 4); wav.write("WAVE", 8); wav.write("fmt ", 12);
+    wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(rate, 24);
+    wav.writeUInt32LE(rate * 2, 28); wav.writeUInt16LE(2, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(n * 2, 40);
+    for (let i = 0; i < n; i++) wav.writeInt16LE(Math.round(8000 * Math.sin((2 * Math.PI * 440 * i) / rate)), 44 + i * 2);
+    writeFileSync(resolve(out, "janus.wav"), wav);
+  }
+  await page.locator("details#clips > summary").click();
+  await page.getByTestId("clip-file-skill:SOL_JANUS").setInputFiles(resolve(out, "janus.wav"));
+  await page.getByTestId("clip-file-name:EXP_COUPON_3X").setInputFiles(resolve(out, "janus.wav"));
+  await page.waitForFunction(() => document.querySelector('[data-testid="clip-skill:SOL_JANUS"]')?.textContent?.includes("janus.wav"), null, { timeout: 5000 }).catch(() => {});
+  check("녹음 파일 넣기 → 문장 칸에 파일 이름·길이 표시", (await page.getByTestId("clip-skill:SOL_JANUS").textContent()).includes("janus.wav · 0.5초"), await page.getByTestId("clip-skill:SOL_JANUS").textContent());
+  await page.getByRole("button", { name: "솔 야누스 ○초 남았습니다 들어 보기" }).click();
+  await page.waitForTimeout(200);
+  check("녹음 들어 보기 → 파일 재생", (await page.evaluate(() => window.__played.length)) === 1);
+  await page.locator("details#clips").screenshot({ path: resolve(out, "clips.png") });
+
   // M1) 버프창: 02 → 03(실제로 약 6초 뒤 화면)을 6초씩 재생. 야누스 N=90, 쿠폰 N=320.
   await page.evaluate(() => {
     window.__mva.updateSettings({ janusLeadSec: 90, couponLeadSec: 320 });
     window.__spoken.length = 0;
+    window.__played.length = 0;
   });
   await page.locator("details.inner input.small").fill("6");
   await page.locator("details.inner input.small").dispatchEvent("change");
@@ -190,10 +219,10 @@ try {
   // 02(6초) → 03(6초)까지만 본다. 03 → 02로 되돌아가면 값이 늘어 '갱신'이 되므로 그 전에 센다.
   await page.waitForTimeout(Math.max(0, 11000 - (Date.now() - m1Start)));
   const said = await spoken();
-  const janusSaid = said.filter((t) => /^솔 야누스 \d+초 남았습니다$/.test(t));
-  check("야누스 N=90 → '솔 야누스 …초 남았습니다'를 한 번만", janusSaid.length === 1, JSON.stringify(said));
-  check("쿠폰 N=320 → '경험치 3배 쿠폰 곧 종료됩니다'를 한 번만", said.filter((t) => t === "경험치 3배 쿠폰 곧 종료됩니다").length === 1, JSON.stringify(said));
-  check("02 → 03 사이 다른 알림 없음(오인식 없음)", said.length === 2, JSON.stringify(said));
+  const played = await page.evaluate(() => window.__played.length);
+  check("야누스 N=90 → 녹음 파일로 한 번만(기계 음성 없음)", played === 1 && !said.some((t) => t.includes("솔 야누스")), `녹음 ${played}번, 기계 음성 ${JSON.stringify(said)}`);
+  check("쿠폰 N=320 → 조각이 모자라 기계 음성으로 '경험치 3배 쿠폰 곧 종료됩니다' 한 번", said.filter((t) => t === "경험치 3배 쿠폰 곧 종료됩니다").length === 1, JSON.stringify(said));
+  check("02 → 03 사이 다른 알림 없음(오인식 없음)", said.length === 1, JSON.stringify(said));
 
   // 진단 리포트: 버프 기록·음성 기록·알림 순간 버프창 그림이 들어 있다(점수 매기기용)
   {
@@ -206,6 +235,7 @@ try {
     const types = new Set(rep.worker.buffLog.map((e) => e.type));
     const shots = list.filter((n) => n.startsWith("alerts/"));
     const starts = rep.speech.filter((e) => e.type === "request" && /남았습니다|종료됩니다/.test(e.text));
+    check("진단 리포트 음성 기록에 녹음 재생이 '녹음 파일'로 남음", rep.speech.some((e) => e.voice === "녹음 파일" && e.text.includes("솔 야누스")) && rep.clips.length === 2, JSON.stringify(rep.clips));
     check(
       "진단 리포트에 버프 기록(처음 봄·확정·알림), 음성 기록, 알림 순간 버프창 그림",
       ["seen", "confirmed", "alert"].every((t) => types.has(t)) && starts.length >= 2 && shots.length >= 1,
@@ -219,7 +249,7 @@ try {
   await page.waitForSelector('[data-testid^="pick-"].pick', { timeout: 5000 }).catch(() => {});
   const picks = await page.locator(".pick").count();
   const known = await page.locator(".pick.known").count();
-  check("아이콘 등록: 버프창 칸을 모두 보여 주고 아는 4종을 표시", picks >= 30 && known === 4, `칸 ${picks}개, 인식 ${known}개`);
+  check("아이콘 등록: 버프창 칸을 모두 보여 주고 아는 4종을 표시(화면에 있는 것만)", picks >= 30 && known === 4, `칸 ${picks}개, 인식 ${known}개`);
   const tile = page.getByTestId("pick-3");
   await tile.locator("select").selectOption("SMALL_WEALTH_POTION");
   await tile.getByRole("button", { name: "견본으로 저장" }).click();
@@ -227,8 +257,11 @@ try {
   check("견본 저장 → 소형 재획비 견본 있음", (await page.getByTestId("tpl-SMALL_WEALTH_POTION").textContent()).includes("내 견본"));
   await page.locator("details#icons").screenshot({ path: resolve(out, "icon_registry.png") });
   await page.getByRole("button", { name: "소형 재물 획득의 비약 견본 지우기" }).click();
-  await page.waitForFunction(() => document.querySelector('[data-testid="tpl-SMALL_WEALTH_POTION"]')?.textContent?.includes("등록 필요"), null, { timeout: 5000 }).catch(() => {});
-  check("견본 지우기 → 다시 등록 필요", (await page.getByTestId("tpl-SMALL_WEALTH_POTION").textContent()).includes("등록 필요"));
+  await page.waitForFunction(() => !document.querySelector('[data-testid="tpl-SMALL_WEALTH_POTION"]')?.textContent?.includes("내 견본"), null, { timeout: 5000 }).catch(() => {});
+  {
+    const row = await page.getByTestId("tpl-SMALL_WEALTH_POTION").textContent();
+    check("견본 지우기 → 기본 견본만 남음", !row.includes("내 견본") && row.includes("기본"), row);
+  }
   await page.evaluate(() => window.__mva.updateSettings({ janusLeadSec: 10, couponLeadSec: 30 }));
 
   // 4) 탭 숨김 중 Worker 주기: 다른 탭을 앞으로 가져와 20초 측정

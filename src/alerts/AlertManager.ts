@@ -15,9 +15,11 @@ export interface AlertSpec {
   repeatSec?: number;
   /** 1회 알림이 대기열에서 이 시간(초) 넘게 기다리면 버린다(늦은 "10초 남았습니다" 방지). 기본 15초 */
   maxWaitSec?: number;
+  /** 녹음 파일 조각(src/alerts/clips.ts). 모두 등록돼 있으면 TTS 대신 이어서 튼다 */
+  clips?: string[];
 }
 
-export type SpeechCommand = { type: "speak"; id: number; key: string; text: string } | { type: "cancel" };
+export type SpeechCommand = { type: "speak"; id: number; key: string; text: string; clips?: string[] } | { type: "cancel" };
 
 /** 출력 채널. 지금은 TTS 하나지만 휴대폰 알림(§12)도 같은 자리에 붙인다. */
 export interface AlertSink {
@@ -36,6 +38,7 @@ export interface ActiveAlert {
 interface Active extends ActiveAlert {
   repeatMs: number;
   nextAt: number;
+  clips?: string[];
 }
 
 interface Pending {
@@ -45,6 +48,7 @@ interface Pending {
   queuedAt: number;
   maxWaitMs: number;
   seq: number;
+  clips?: string[];
 }
 
 /** 음성이 끝났다는 신호가 안 와도 이 시간이 지나면 끝난 것으로 본다(브라우저 TTS 멈춤 대비). */
@@ -95,6 +99,7 @@ export class AlertManager {
       const cur = this.active.get(spec.key);
       if (cur) {
         cur.text = spec.text;
+        cur.clips = spec.clips;
         cur.repeatMs = spec.repeatSec! * 1000;
         return;
       }
@@ -107,6 +112,7 @@ export class AlertManager {
         raisedAt: now,
         repeatMs: spec.repeatSec! * 1000,
         nextAt: now,
+        clips: spec.clips,
       });
       this.pump();
       return;
@@ -119,6 +125,7 @@ export class AlertManager {
       queuedAt: now,
       maxWaitMs: (spec.maxWaitSec ?? 15) * 1000,
       seq: 0,
+      clips: spec.clips,
     });
     this.pump();
   }
@@ -212,7 +219,7 @@ export class AlertManager {
     for (const a of this.active.values()) {
       if (a.acked || this.isMuted(a.priority, now) || now < a.nextAt) continue;
       if (this.speaking?.key === a.key || this.queue.some((q) => q.key === a.key)) continue;
-      this.enqueue({ key: a.key, priority: a.priority, text: a.text, queuedAt: now, maxWaitMs: Infinity, seq: 0 });
+      this.enqueue({ key: a.key, priority: a.priority, text: a.text, queuedAt: now, maxWaitMs: Infinity, seq: 0, clips: a.clips });
     }
     // 2) 너무 오래 기다린 1회 알림은 버린다.
     this.queue = this.queue.filter((q) => now - q.queuedAt <= q.maxWaitMs);
@@ -234,7 +241,7 @@ export class AlertManager {
     const act = this.active.get(best.key);
     if (act) act.nextAt = now + act.repeatMs;
     this.speaking = { id, key: best.key, priority: best.priority, startedAt: now, oneShot: act ? null : best };
-    this.emit({ type: "speak", id, key: best.key, text: best.text });
+    this.emit({ type: "speak", id, key: best.key, text: best.text, ...(best.clips ? { clips: best.clips } : {}) });
   }
 
   /** 재생 중인 음성을 끊는다. 1회 알림이었다면 다시 대기열로 돌려놓는다. */

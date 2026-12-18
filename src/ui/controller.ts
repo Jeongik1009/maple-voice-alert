@@ -2,6 +2,7 @@ import { connectSource, type FrameSource } from "../capture/FrameSource";
 import { isWindowSurface, startDisplaySource } from "../capture/displaySource";
 import { startImageReplay, startVideoReplay, type ReplaySource } from "../capture/replaySource";
 import { Speaker, type SpeechLogEntry } from "../alerts/speaker";
+import { ClipPlayer, type ClipInfo } from "../alerts/clipPlayer";
 import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
 import { DEFAULT_SETTINGS, loadSettings, saveSettings, type Settings } from "../storage/settings";
@@ -38,6 +39,8 @@ export interface UiState {
   templates: TemplateEntry[];
   /** 등록 화면: "지금 화면에서 고르기"로 받은 칸들(null이면 아직 안 누름) */
   picked: CellSample[] | null;
+  /** 등록된 녹음 파일 */
+  clips: ClipInfo[];
 }
 
 /** 앱 전체 동작. UI 컴포넌트는 이 객체의 메서드만 부른다. */
@@ -56,9 +59,11 @@ export class Controller {
     log: [],
     templates: [],
     picked: null,
+    clips: [],
   });
   private worker: Worker;
   private speaker: Speaker;
+  readonly clipPlayer = new ClipPlayer();
   private src: FrameSource | null = null;
   private disconnect: (() => void) | null = null;
   private reqId = 1;
@@ -72,7 +77,8 @@ export class Controller {
     this.worker = new Worker(new URL("../worker/analysis.worker.ts", import.meta.url), { type: "module" });
     this.worker.onmessage = (e: MessageEvent<FromWorker>) => this.onWorker(e.data);
     const s = this.store.get().settings;
-    this.speaker = new Speaker({ rate: s.ttsRate, volume: s.ttsVolume, voiceURI: s.ttsVoice });
+    this.speaker = new Speaker({ rate: s.ttsRate, volume: s.ttsVolume, voiceURI: s.ttsVoice }, this.clipPlayer);
+    this.clipPlayer.volume = s.ttsVolume;
     this.speaker.onEnded = (id) => this.post({ t: "speechEnded", id });
     this.speaker.onLog = (e) => {
       this.speechLog.push(e);
@@ -85,6 +91,7 @@ export class Controller {
     this.post({ t: "visibility", hidden: document.hidden });
     void this.refreshFrameCount();
     void this.reloadTemplates();
+    void this.clipPlayer.load().then(() => this.store.set({ clips: this.clipPlayer.list() }));
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []) {
@@ -94,7 +101,7 @@ export class Controller {
   private onWorker(m: FromWorker) {
     switch (m.t) {
       case "speech":
-        if (m.cmd.type === "speak") this.speaker.speak(m.cmd.id, m.cmd.text);
+        if (m.cmd.type === "speak") this.speaker.speak(m.cmd.id, m.cmd.text, m.cmd.clips);
         else this.speaker.cancel();
         break;
       case "status":
@@ -204,7 +211,7 @@ export class Controller {
     }
     this.post({ t: "session", on: true, settings: this.store.get().settings });
     this.store.set({ sessionOn: true });
-    this.speaker.say("알리미를 시작합니다");
+    this.speaker.say("알리미를 시작합니다", ["start"]);
   }
 
   stopSession() {
@@ -246,6 +253,28 @@ export class Controller {
   resetSettings() {
     const { theme, ttsVoice } = this.store.get().settings;
     this.updateSettings({ ...DEFAULT_SETTINGS, enabled: { ...DEFAULT_SETTINGS.enabled }, theme, ttsVoice });
+  }
+
+  // ---------- 녹음 파일 ----------
+  async saveClip(id: string, file: File) {
+    try {
+      await this.clipPlayer.save(id, file);
+      this.store.set({ clips: this.clipPlayer.list(), message: null });
+      return true;
+    } catch (e) {
+      this.store.set({ message: `녹음 파일을 넣지 못했습니다: ${(e as Error).message}` });
+      return false;
+    }
+  }
+
+  async removeClip(id: string) {
+    await this.clipPlayer.remove(id);
+    this.store.set({ clips: this.clipPlayer.list() });
+  }
+
+  previewClip(id: string) {
+    this.speaker.cancel();
+    this.clipPlayer.preview(id);
   }
 
   // ---------- 버프 아이콘 견본 ----------
@@ -354,6 +383,7 @@ export class Controller {
       worker: diag as Omit<DiagReport, "alertShots">,
       // 음성 기록: request(알림이 메인에 도착) → start(실제 소리 시작) → end. buffLog의 alert와 wall 시각으로 맞춰 본다.
       speech: this.speechLog,
+      clips: this.clipPlayer.list().map(({ id, name, durationSec }) => ({ id, name, durationSec: Math.round(durationSec * 10) / 10 })),
       alertShots: alertShots.map((a) => ({ wall: a.wall, text: a.text, file: shotName(a.wall) })),
     };
     const entries: ZipEntry[] = [{ name: "report.json", data: new TextEncoder().encode(JSON.stringify(report, null, 2)) }];

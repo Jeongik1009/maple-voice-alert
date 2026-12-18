@@ -60,6 +60,7 @@ export class BuffAlerter {
         priority: 4,
         text: `${CLASS_NAME[t.cls]} ${Math.max(1, Math.round(t.remainingSec))}초 남았습니다`,
         maxWaitSec: SKILL_MAX_WAIT,
+        clips: [`skill:${t.cls}`],
       });
     }
 
@@ -75,6 +76,7 @@ export class BuffAlerter {
         priority: 5,
         text: `${group.map((t) => CLASS_NAME[t.cls]).join(", ")} 곧 종료됩니다`,
         maxWaitSec: BUFF_MAX_WAIT,
+        clips: [...group.map((t) => `name:${t.cls}`), "buffs:end"],
       });
     }
     return out;

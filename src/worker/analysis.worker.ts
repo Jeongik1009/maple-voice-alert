@@ -283,7 +283,9 @@ function checkHealth(t: number) {
   if (!health) return;
   const st = health.check(t);
   const keys = new Set(st.issues.map((i) => HEALTH_KEY[i]));
-  for (const i of st.issues) alerts.raise({ key: HEALTH_KEY[i], priority: P1, text: HEALTH_TEXT[i], repeatSec: HEALTH_REPEAT_SEC });
+  // 녹음 조각 이름은 알림 key와 같다(health:share / health:frozen / health:layout)
+  for (const i of st.issues)
+    alerts.raise({ key: HEALTH_KEY[i], priority: P1, text: HEALTH_TEXT[i], repeatSec: HEALTH_REPEAT_SEC, clips: [HEALTH_KEY[i]] });
   for (const k of new Set(Object.values(HEALTH_KEY))) if (!keys.has(k)) alerts.clear(k);
   if (st.issues.join() !== lastHealthIssues.join()) {
     healthLog.push({ atMs: Math.round(t - startedAt), issues: st.issues });
