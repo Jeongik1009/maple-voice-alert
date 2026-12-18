@@ -3,7 +3,10 @@
  * Worker의 AlertManager가 보낸 speak/cancel 명령을 실행하고, 끝나면 onEnded(id)로 알린다.
  * - 음성 목록은 비동기로 오므로 voiceschanged를 처리한다.
  * - Chromium에서 onend가 안 오거나 멈추는 문제에 대비해 길이 기반 watchdog: cancel() 후 한 번 다시 말한다.
+ * - 기본 목소리는 자연스러운 온라인 음성(SunHi). 온라인 음성이 실패하면(인터넷 끊김 등) 오프라인 음성으로 다시 말한다.
  */
+import { pickOfflineVoice, pickVoice, rankKoreanVoices } from "./voices";
+
 export interface SpeakerOptions {
   rate: number;
   volume: number;
@@ -34,13 +37,9 @@ export class Speaker {
     this.opts = o;
   }
 
+  /** 한국어 음성(추천 순). */
   koreanVoices(): SpeechSynthesisVoice[] {
-    return this.voices.filter((v) => v.lang.toLowerCase().replace("_", "-").startsWith("ko"));
-  }
-
-  private pickVoice(): SpeechSynthesisVoice | null {
-    const ko = this.koreanVoices();
-    return ko.find((v) => v.voiceURI === this.opts.voiceURI) ?? ko.find((v) => v.lang === "ko-KR") ?? ko[0] ?? null;
+    return rankKoreanVoices(this.voices);
   }
 
   /**
@@ -59,6 +58,15 @@ export class Speaker {
     this.speak(0, text);
   }
 
+  /** 설정 화면의 "들어 보기": 고른 목소리로 바로 말한다. */
+  preview(voiceURI: string | null, text = "룬이 생성되었습니다") {
+    const prev = this.opts.voiceURI;
+    this.opts = { ...this.opts, voiceURI };
+    this.cancel();
+    this.speak(0, text);
+    this.opts = { ...this.opts, voiceURI: prev };
+  }
+
   speak(id: number, text: string, retried = false) {
     if (!Speaker.supported()) {
       this.onEnded(id);
@@ -69,14 +77,23 @@ export class Speaker {
     u.lang = "ko-KR";
     u.rate = this.opts.rate;
     u.volume = this.opts.volume;
-    const v = this.pickVoice();
+    // 다시 말할 때는 오프라인 음성으로(온라인 음성 실패 대비).
+    const v = (retried ? pickOfflineVoice(this.voices) : null) ?? pickVoice(this.voices, this.opts.voiceURI);
     if (v) u.voice = v;
     // 취소된 이전 발화의 onerror가 늦게 와도 지금 발화를 끝내지 않도록 발화 객체로 구분한다.
     const done = () => {
       if (this.current?.u === u) this.finishCurrent(true);
     };
     u.onend = done;
-    u.onerror = done;
+    u.onerror = (e) => {
+      if (this.current?.u !== u) return;
+      // 끊기(cancel)로 난 오류는 정상 종료로 본다. 그 밖의 오류(network 등)는 오프라인 음성으로 한 번 더.
+      if (!retried && e.error !== "interrupted" && e.error !== "canceled") {
+        clearTimeout(this.current.timer);
+        this.current = null;
+        this.speak(id, text, true);
+      } else done();
+    };
     // 글자당 약 0.25초 + 여유. 넘기면 멈춘 것으로 본다.
     const limit = 2500 + (text.length * 250) / Math.max(0.5, this.opts.rate);
     const timer = window.setTimeout(() => {

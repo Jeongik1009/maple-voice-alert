@@ -13,7 +13,7 @@ export interface Settings {
   muteMinutes: number;
   ttsRate: number;
   ttsVolume: number;
-  /** voiceURI. null이면 첫 ko-KR 음성 */
+  /** voiceURI. null이면 추천 목소리(자연스러운 SunHi 우선, src/alerts/voices.ts) */
   ttsVoice: string | null;
   pipFontScale: number;
 }

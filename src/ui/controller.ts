@@ -2,6 +2,7 @@ import { connectSource, type FrameSource } from "../capture/FrameSource";
 import { isWindowSurface, startDisplaySource } from "../capture/displaySource";
 import { startImageReplay, startVideoReplay, type ReplaySource } from "../capture/replaySource";
 import { Speaker } from "../alerts/speaker";
+import { describeVoice } from "../alerts/voices";
 import { addFrame, clearFrames, countFrames, listFrames } from "../storage/db";
 import { loadSettings, saveSettings, type Settings } from "../storage/settings";
 import { makeZip, type ZipEntry } from "../storage/zip";
@@ -62,8 +63,9 @@ export class Controller {
     const s = this.store.get().settings;
     this.speaker = new Speaker({ rate: s.ttsRate, volume: s.ttsVolume, voiceURI: s.ttsVoice });
     this.speaker.onEnded = (id) => this.post({ t: "speechEnded", id });
-    this.speaker.onVoices = (v) => this.store.set({ voices: v.map((x) => ({ uri: x.voiceURI, name: x.name })) });
-    this.store.set({ voices: this.speaker.koreanVoices().map((x) => ({ uri: x.voiceURI, name: x.name })) });
+    const listVoices = (v: SpeechSynthesisVoice[]) => v.map((x) => ({ uri: x.voiceURI, name: describeVoice(x) }));
+    this.speaker.onVoices = (v) => this.store.set({ voices: listVoices(v) });
+    this.store.set({ voices: listVoices(this.speaker.koreanVoices()) });
     document.addEventListener("visibilitychange", () => this.post({ t: "visibility", hidden: document.hidden }));
     this.post({ t: "visibility", hidden: document.hidden });
     void this.refreshFrameCount();
@@ -205,6 +207,10 @@ export class Controller {
 
   testAlert() {
     this.speaker.say("테스트 음성입니다");
+  }
+
+  previewVoice(voiceURI: string | null) {
+    this.speaker.preview(voiceURI);
   }
 
   recalibrate() {

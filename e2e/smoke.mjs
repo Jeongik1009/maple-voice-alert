@@ -72,6 +72,8 @@ try {
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
   await page.goto(APP_URL ?? `http://localhost:${PORT}${process.env.BASE_PATH ?? "/"}`);
+  await page.screenshot({ path: resolve(out, "page_initial.png"), fullPage: true });
+  await page.getByText("점검·진단", { exact: true }).click();
   await page.getByTestId("debug").check();
   // 0) 공유 없이 사냥 시작 → 헤드리스에서는 공유가 실패한다 → 세션 미시작, "시작합니다"를 말하지 않음
   await page.getByTestId("start").click();
@@ -94,13 +96,17 @@ try {
   await page.getByTestId("start").click();
 
   const gameRect = () => page.getByTestId("game-rect").textContent();
-  await page.waitForFunction(() => document.querySelector('[data-testid="game-rect"]')?.textContent?.includes('"top":0'), null, { timeout: 10000 });
-  check("게임 영역 탐지(1367×763)", true, await gameRect());
+  await page.waitForFunction(() => document.querySelector('[data-testid="game-rect"]')?.textContent?.startsWith("{"), null, { timeout: 10000 });
+  const r1 = JSON.parse(await gameRect());
+  check("게임 영역 탐지(1367×763)", r1.right - r1.left === 1366, JSON.stringify(r1));
   await page.waitForTimeout(1500);
   await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_02.png") });
+  await page.screenshot({ path: resolve(out, "page_running.png"), fullPage: true });
 
-  await page.waitForFunction(() => document.querySelector('[data-testid="game-rect"]')?.textContent?.includes('"top":32'), null, { timeout: 10000 });
-  check("프레임 크기 변경 → 게임 영역 재탐지(제목 표시줄 포함 1369×795)", true, await gameRect());
+  // 제목 표시줄 31px + 테두리 1px을 붙인 이미지로 바뀌면 같은 게임 영역이 (1, 32)만큼 밀려야 한다.
+  const want = JSON.stringify({ left: r1.left + 1, top: r1.top + 32, right: r1.right + 1, bottom: r1.bottom + 32 });
+  await page.waitForFunction((w) => document.querySelector('[data-testid="game-rect"]')?.textContent === w, want, { timeout: 10000 }).catch(() => {});
+  check("프레임 크기 변경 → 게임 영역 재탐지(제목 표시줄 포함 1369×795)", (await gameRect()) === want, await gameRect());
   await page.waitForTimeout(1500);
   await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_titlebar.png") });
 
