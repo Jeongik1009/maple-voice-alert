@@ -165,6 +165,10 @@ try {
     const cap = await pip.locator(".hero-caption").textContent();
     check("상태창 가운데에 재설치가 가장 가까운 에르다 파운틴 '재설치까지' 초(43−5=38 근처)를 크게 표시", label === "에르다 파운틴" && num >= 31 && num <= 38 && cap === "재설치까지", `${label} ${num} ${cap}`);
   }
+  {
+    const labels = await pip.locator(".tile-label").allTextContents();
+    check("상태창 작은 칸에 '게임 화면' 줄 없음", !labels.includes("게임 화면") && labels.length > 0, labels.join(","));
+  }
   await pip.screenshot({ path: resolve(out, "pip_running.png") });
 
   // 제목 표시줄 31px + 테두리 1px을 붙인 이미지로 바뀌면 같은 게임 영역이 (1, 32)만큼 밀려야 한다.

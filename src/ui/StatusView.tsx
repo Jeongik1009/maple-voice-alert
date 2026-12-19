@@ -89,7 +89,6 @@ export function StatusView({ c }: { c: Controller }) {
   const st = useStore(c.store);
   const s = st.status;
   const hero = heroOf(st);
-  const lay = layoutText(s);
   const rest = visibleAlerts(s).slice(1);
   const muted = !!s && s.mutedForMs > 0;
   const en = st.settings.enabled;
@@ -136,8 +135,7 @@ export function StatusView({ c }: { c: Controller }) {
       ))}
 
       <div class="tiles">
-        <Tile label="게임 화면" value={lay.text} tone={lay.cls} />
-        {/* 남은 시간·상태가 있는 것만 칸으로 둔다. 사냥 멈춤·거짓말 탐지기 경고는 생기면 가운데 큰 칸에 뜬다. */}
+        {/* 남은 시간·상태가 있는 것만 칸으로 둔다. 게임 화면을 못 찾으면 경고가 가운데 큰 칸에 뜨므로 따로 칸을 두지 않는다(v0.8.1 사용자 요청). 사냥 멈춤·거짓말 탐지기 경고는 생기면 가운데 큰 칸에 뜬다. */}
         {en.janus && <Tile label="야누스 재설치까지" value={remain("janus")} tone={buffsOf("janus", s).length ? "" : "muted"} />}
         {en.fountain && <Tile label="파운틴 재설치까지" value={remain("fountain")} tone={buffsOf("fountain", s).length ? "" : "muted"} />}
         {(en.coupon || en.potion) && (
