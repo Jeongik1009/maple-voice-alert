@@ -77,6 +77,32 @@ export function remainText(kind: AlertKind, status: StatusSnapshot | null): stri
   return bs.map((b) => `${SHORT[b.cls]} ${fmtRemain(b)}`).join(" · ");
 }
 
+/** 재설치형 스킬(야누스·파운틴): 끝나는 시각 대신 "다시 설치할 시점까지"를 보여 준다. */
+export const RECAST_LEAD: Partial<Record<AlertKind, NumericKey>> = { janus: "janusLeadSec", fountain: "fountainLeadSec" };
+export const isRecastKind = (kind: AlertKind) => kind in RECAST_LEAD;
+
+/** 다시 설치할 시점까지 남은 초 = 남은 지속시간 − 알림 기준(초 전). 0 이하면 지금 설치할 때. */
+export function recastSec(b: Pick<BuffStatus, "cls" | "remainingSec">, settings: Pick<Settings, NumericKey>): number | null {
+  const k = RECAST_LEAD[KIND_OF[b.cls]];
+  return k ? b.remainingSec - settings[k] : null;
+}
+
+/** 재설치까지 표시: 1:11 / 38초 / 지금 */
+export function fmtRecast(b: Pick<BuffStatus, "cls" | "remainingSec" | "precision">, settings: Pick<Settings, NumericKey>): string {
+  const t = recastSec(b, settings);
+  if (t === null) return fmtRemain(b);
+  if (t <= 0.05) return "지금";
+  return fmtRemain({ remainingSec: t, precision: b.precision });
+}
+
+/** 알림 표 "남은 시간" 칸, 재설치형 스킬은 재설치까지. */
+export function timerText(kind: AlertKind, status: StatusSnapshot | null, settings: Pick<Settings, NumericKey>): string {
+  if (!isRecastKind(kind)) return remainText(kind, status);
+  const bs = buffsOf(kind, status);
+  if (bs.length === 0) return "--";
+  return bs.map((b) => fmtRecast(b, settings)).join(" · ");
+}
+
 const SHORT: Record<BuffClass, string> = {
   SOL_JANUS: "야누스",
   ERDA_FOUNTAIN: "파운틴",

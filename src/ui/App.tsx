@@ -4,7 +4,7 @@ import { GUIDE_URL } from "../storage/templates";
 import { CLIP_SLOTS, MAX_CLIP_SEC } from "../alerts/clips";
 import type { CellSample } from "../worker/protocol";
 import { SETTING_META, type NumericKey, type ThemeSetting } from "../storage/settings";
-import { BUFF_ROWS, remainText, rowStatus, SKILL_ROWS, WATCH_ROWS, type AlertRow } from "./alertRows";
+import { BUFF_ROWS, rowStatus, SKILL_ROWS, timerText, WATCH_ROWS, type AlertRow } from "./alertRows";
 import type { Controller, MinimapShot } from "./controller";
 import { DebugOverlay } from "./DebugOverlay";
 import { Icon, type IconName } from "./icons";
@@ -21,31 +21,60 @@ export const ADVANCED = typeof location !== "undefined" && new URLSearchParams(l
 
 // ---------------------------------------------------------------- 작은 부품
 
-/** −/+ 버튼이 달린 숫자 칸. 손으로 입력해도 된다. */
+/**
+ * 슬라이더 + 숫자 칸. 슬라이더는 끌거나 방향키로, 숫자 칸은 키보드로 숫자를 쳐서 Enter(또는 칸을 벗어나면) 바뀐다.
+ * 숫자 칸은 입력하는 동안 고친 글자를 그대로 두고(상태창 갱신으로 되돌아가지 않게), 끝나면 범위에 맞춰 저장한다.
+ */
 function NumField({ c, k, after, label }: { c: Controller; k: NumericKey; after?: string; label?: string }) {
   const v = useStore(c.store).settings[k];
   const m = SETTING_META[k];
-  const set = (x: number) => c.updateSettings({ [k]: Math.round(x / m.step) * m.step });
+  const scale = m.scale ?? 1;
+  const top = m.sliderMax ?? m.max;
+  const name = label ?? m.label;
+  const [draft, setDraft] = useState<string | null>(null);
+  const shown = (x: number) => String(Math.round(x * scale * 100) / 100);
+  const set = (x: number) => {
+    if (!Number.isFinite(x)) return;
+    const snapped = Math.round(Math.min(m.max, Math.max(m.min, x)) / m.step) * m.step;
+    c.updateSettings({ [k]: Math.round(snapped * 100) / 100 });
+  };
+  const commit = () => {
+    if (draft !== null && draft.trim() !== "") set(Number(draft.replace(",", ".")) / scale);
+    setDraft(null);
+  };
   return (
     <span class="numfield">
-      <span class="num">
-        <button type="button" aria-label={`${m.label} 줄이기`} disabled={v <= m.min} onClick={() => set(v - m.step)}>
-          <Icon name="minus" size={14} />
-        </button>
-        <input
-          type="number"
-          aria-label={label ?? m.label}
-          inputMode="decimal"
-          min={m.min}
-          max={m.max}
-          step={m.step}
-          value={v}
-          onChange={(e) => c.updateSettings({ [k]: Number((e.target as HTMLInputElement).value) })}
-        />
-        <button type="button" aria-label={`${m.label} 늘리기`} disabled={v >= m.max} onClick={() => set(v + m.step)}>
-          <Icon name="plus" size={14} />
-        </button>
-      </span>
+      <input
+        type="range"
+        class="slider"
+        aria-label={name}
+        min={m.min * scale}
+        max={top * scale}
+        step={m.step * scale}
+        value={Math.min(v, top) * scale}
+        title={v > top ? `슬라이더는 ${top * scale}${m.unit}까지, 더 큰 값은 숫자 칸에 입력` : undefined}
+        style={{ "--fill": `${((Math.min(v, top) - m.min) / (top - m.min)) * 100}%` }}
+        onInput={(e) => set(Number((e.target as HTMLInputElement).value) / scale)}
+      />
+      <input
+        type="text"
+        class="numbox"
+        aria-label={`${name} 숫자로 입력`}
+        inputMode="decimal"
+        value={draft ?? shown(v)}
+        onFocus={(e) => (e.target as HTMLInputElement).select()}
+        onInput={(e) => setDraft((e.target as HTMLInputElement).value.replace(/[^0-9.,]/g, ""))}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            commit();
+            (e.target as HTMLInputElement).blur();
+          } else if (e.key === "Escape") {
+            setDraft(null);
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+      />
       {(after ?? m.unit) && <span class="after">{after ?? m.unit}</span>}
     </span>
   );
@@ -255,13 +284,14 @@ function SessionBar({ c, onPip }: { c: Controller; onPip: () => void }) {
 
 // ---------------------------------------------------------------- 알림 표
 
-function AlertTable({ c, title, tip, rows, badge, remain = true, footer }: {
+function AlertTable({ c, title, tip, rows, badge, remain = true, remainLabel = "남은 시간", footer }: {
   c: Controller;
   title: string;
   tip: string;
   rows: AlertRow[];
   badge?: string;
   remain?: boolean;
+  remainLabel?: string;
   footer?: preact.ComponentChildren;
 }) {
   const st = useStore(c.store);
@@ -281,7 +311,7 @@ function AlertTable({ c, title, tip, rows, badge, remain = true, footer }: {
               <th>항목</th>
               <th>알림 기준</th>
               <th class="c-state">상태</th>
-              {remain && <th class="c-remain">남은 시간</th>}
+              {remain && <th class="c-remain">{remainLabel}</th>}
             </tr>
           </thead>
           <tbody>
@@ -318,7 +348,7 @@ function AlertTable({ c, title, tip, rows, badge, remain = true, footer }: {
                   </td>
                   {remain && (
                     <td class="c-remain mono" data-testid={`remain-${r.kind}`}>
-                      {on ? remainText(r.kind, st.status) : "--"}
+                      {on ? timerText(r.kind, st.status, s) : "--"}
                     </td>
                   )}
                 </tr>
@@ -341,11 +371,13 @@ function AlertsPanel({ c }: { c: Controller }) {
           <p class="panel-sub">바꾸면 바로 저장되고, 다음에도 그대로 씁니다.</p>
         </div>
       </div>
+      <VolumeRow c={c} />
       <AlertTable
         c={c}
         title="스킬 알림"
-        tip="버프창의 남은 시간을 읽어, 끝나기 몇 초 전에 알려 줍니다."
+        tip="버프창의 남은 시간을 읽어, 끝나기 몇 초 전에 알려 줍니다. 오른쪽 칸은 다시 설치할 때까지 남은 시간(남은 지속시간 − 알림 기준)입니다."
         rows={SKILL_ROWS}
+        remainLabel="재설치까지"
       />
       <AlertTable
         c={c}
@@ -371,6 +403,29 @@ function AlertsPanel({ c }: { c: Controller }) {
       <DamageCalibration c={c} />
       <MinimapPicker c={c} />
     </section>
+  );
+}
+
+/** 알림 음량: 녹음 파일과 기계 음성 모두에 적용된다. 손을 떼면 그 음량으로 한 번 들려준다. */
+function VolumeRow({ c }: { c: Controller }) {
+  const [note, setNote] = useState<string | null>(null);
+  const preview = () => setNote(c.previewVolume() ? null : "지금 알림을 말하는 중이라 들어 보기를 건너뛰었습니다");
+  return (
+    <div class="block volume-row">
+      <div class="block-head">
+        <h3>알림 음량</h3>
+        <Tip text="모든 알림(녹음 파일·기계 음성)의 소리 크기입니다. 슬라이더를 끌거나 숫자를 입력하세요. 윈도우 전체 음량과는 따로 움직입니다." />
+      </div>
+      <div class="volume-ctl" onChange={(e) => (e.target as HTMLElement).classList.contains("slider") && preview()}>
+        <Icon name="volume" size={18} />
+        <NumField c={c} k="ttsVolume" />
+        <button class="outline" onClick={preview}>
+          <Icon name="play" size={14} />
+          들어 보기
+        </button>
+        {note && <span class="hint">{note}</span>}
+      </div>
+    </div>
   );
 }
 
@@ -781,7 +836,7 @@ function VoicePanel({ c }: { c: Controller }) {
             </button>
           </div>
         </div>
-        {(["ttsRate", "ttsVolume", "muteMinutes", "pipFontScale"] as NumericKey[]).map((k) => (
+        {(["ttsRate", "muteMinutes", "pipFontScale"] as NumericKey[]).map((k) => (
           <div class="form-row" key={k}>
             <span class="form-label">{SETTING_META[k].label}</span>
             <NumField c={c} k={k} />
@@ -812,7 +867,7 @@ function ClipPanel({ c }: { c: Controller }) {
       <div class="registry-body">
         <p class="hint">
           문장마다 직접 만든 음성 파일을 넣으세요(한 파일 {MAX_CLIP_SEC}초 이하). 야누스·파운틴·룬·버프·사냥 멈춤은 기본 녹음이 들어 있고, 파일을 넣으면 내 녹음으로 바뀝니다.
-          버프 묶음 알림은 <b>버프 이름 조각 + "곧 종료됩니다"</b>가 모두 있으면 이어서 틀고, 아니면 "버프 꺼져가요" 한 문장을 틉니다. 볼륨은 위의 음성 볼륨을 따릅니다.
+          버프 묶음 알림은 <b>버프 이름 조각 + "곧 종료됩니다"</b>가 모두 있으면 이어서 틀고, 아니면 "버프 꺼져가요" 한 문장을 틉니다. 소리 크기는 "알림" 칸의 알림 음량을 따릅니다.
         </p>
         <table class="rows tpl-table">
           <thead>

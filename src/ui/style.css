@@ -202,6 +202,9 @@ table.rows tr.off .item, table.rows tr.off .params { opacity: 0.5; }
 [data-theme="dark"] .k-coupon { --mk: #d59ae6; } [data-theme="dark"] .k-potion { --mk: #f09a86; }
 [data-theme="dark"] .k-stop { --mk: #b8cc7a; } [data-theme="dark"] .k-rune { --mk: #62cf9a; } [data-theme="dark"] .k-lie { --mk: #a3a7f0; }
 .params { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.volume-row .volume-ctl { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding: 6px 16px 12px; color: var(--text-2); }
+.volume-row .volume-ctl .slider { width: 220px; }
+.volume-row .volume-ctl .hint { margin: 0; }
 .block-foot { border-top: 1px solid var(--line); padding: 10px 16px; font-size: 12px; color: var(--text-2); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 
 .chip { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; background: var(--sunken); color: var(--text-2); white-space: nowrap; }
@@ -225,17 +228,30 @@ table.rows tr.off .item, table.rows tr.off .params { opacity: 0.5; }
 .toggle input:checked::after { left: 16px; }
 .toggle input:checked + span { color: var(--text); font-weight: 600; }
 
-/* 숫자 칸 */
-.numfield { display: inline-flex; align-items: center; gap: 6px; }
-.num { display: inline-flex; align-items: center; height: 32px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); overflow: hidden; }
-.num button { min-height: 30px; width: 28px; padding: 0; border: none; border-radius: 0; background: transparent; color: var(--text-2); }
-.num button:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
-.num input {
-  width: 46px; height: 30px; border: none; border-left: 1px solid var(--line); border-right: 1px solid var(--line);
-  text-align: center; font: inherit; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
-  background: var(--surface); color: var(--text); -moz-appearance: textfield;
+/* 숫자 칸: 슬라이더 + 키보드로 치는 숫자 칸 */
+.numfield { display: inline-flex; align-items: center; gap: 8px; }
+.slider {
+  -webkit-appearance: none; appearance: none; width: 120px; height: 28px; margin: 0; background: transparent; cursor: pointer;
+  --fill: 50%;
 }
-.num input::-webkit-inner-spin-button, .num input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.slider::-webkit-slider-runnable-track {
+  height: 6px; border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) 0 var(--fill), var(--line-strong) var(--fill) 100%);
+}
+.slider::-moz-range-track { height: 6px; border-radius: 3px; background: var(--line-strong); }
+.slider::-moz-range-progress { height: 6px; border-radius: 3px; background: var(--accent); }
+.slider::-webkit-slider-thumb {
+  -webkit-appearance: none; width: 18px; height: 18px; margin-top: -6px; border-radius: 50%;
+  background: var(--surface); border: 2px solid var(--accent); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.2);
+}
+.slider::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: var(--surface); border: 2px solid var(--accent); }
+.slider:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.numbox {
+  width: 54px; height: 32px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 8px;
+  text-align: center; font: inherit; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums;
+  background: var(--surface); color: var(--text);
+}
+.numbox:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
 .after { font-size: 12px; color: var(--text-2); white-space: nowrap; }
 
 /* ----- 화면 공유 ----- */
@@ -310,6 +326,17 @@ body.pip-body { background: var(--surface); }
 .pip.tone-p1 { background: var(--p1-soft); border-color: var(--p1); }
 .pip.tone-p2 { background: var(--p2-soft); border-color: var(--p2); }
 .pip.tone-p3 { background: var(--p3-soft); border-color: var(--p3); }
+/*
+ * 알림이 울릴 때 상태창 전체가 살짝 깜빡인다. 색은 베이지(#f5f0e6, 색상 40°)의 보색 쪽(220°) 푸른색.
+ * 화면을 가리지 않도록 반투명으로 두 번 짧게 깜빡이고 사라진다.
+ */
+.pip { position: relative; }
+.pip-flash {
+  position: fixed; inset: 0; z-index: 50; pointer-events: none; background: #4f7fe0; opacity: 0;
+  animation: pip-flash 1.4s ease-in-out 1 forwards;
+}
+[data-theme="dark"] .pip-flash { background: #6f97ee; }
+@keyframes pip-flash { 0%, 100% { opacity: 0; } 20% { opacity: 0.38; } 45% { opacity: 0.06; } 70% { opacity: 0.32; } }
 .pip-top { display: flex; align-items: center; gap: 8px; }
 .pip-top .eyebrow { margin: 0; font-size: calc(12px * var(--scale)); }
 .pip-top .icon-btn { margin-left: auto; }

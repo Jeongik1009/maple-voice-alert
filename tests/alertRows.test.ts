@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { fmtRemain, remainText, rowStatus } from "../src/ui/alertRows";
+import { fmtRecast, fmtRemain, remainText, rowStatus, timerText } from "../src/ui/alertRows";
+import { heroOf } from "../src/ui/StatusView";
 import { DEFAULT_SETTINGS } from "../src/storage/settings";
 import type { StatusSnapshot } from "../src/worker/protocol";
 
@@ -20,6 +21,35 @@ describe("남은 시간 표시", () => {
     });
     expect(remainText("coupon", s)).toBe("3배 5:13 · 4배 30분");
     expect(remainText("potion", s)).toBe("--");
+  });
+});
+
+describe("스킬 재설치까지 표시(남은 지속시간 − 알림 기준)", () => {
+  const S = { ...DEFAULT_SETTINGS, janusLeadSec: 14, fountainLeadSec: 5 };
+  const janus = (sec: number) => ({ cls: "SOL_JANUS" as const, remainingSec: sec, precision: "second" as const, visible: true });
+  it("야누스 81초, 14초 전 알림 → 1:07", () => {
+    expect(fmtRecast(janus(81), S)).toBe("1:07");
+    expect(timerText("janus", status({ buffs: [janus(81)] }), S)).toBe("1:07");
+  });
+  it("알림 기준보다 적게 남으면 '지금'", () => {
+    expect(fmtRecast(janus(14), S)).toBe("지금");
+    expect(fmtRecast(janus(9), S)).toBe("지금");
+    expect(fmtRecast(janus(14.6), S)).toBe("1초");
+  });
+  it("버프(쿠폰·비약)는 그대로 남은 시간", () => {
+    const s = status({ buffs: [{ cls: "EXP_COUPON_3X", remainingSec: 313, precision: "second", visible: true }] });
+    expect(timerText("coupon", s, S)).toBe("5:13");
+    expect(timerText("fountain", s, S)).toBe("--");
+  });
+  it("상태창 가운데: 재설치가 가장 가까운 것을 '재설치까지'로", () => {
+    const st = (buffs: unknown[]) => ({ sessionOn: true, settings: S, status: status({ session: "running", alerts: [], buffs } as never) });
+    const fountain = { cls: "ERDA_FOUNTAIN", remainingSec: 43, precision: "second", visible: true };
+    const h = heroOf(st([janus(81), fountain]));
+    expect([h.label, h.num, h.unit, h.caption]).toEqual(["에르다 파운틴", "38", "초", "재설치까지"]);
+    // 야누스 20초(재설치까지 6초)가 파운틴(38초)보다 먼저
+    expect(heroOf(st([fountain, janus(20)])).num).toBe("6");
+    const now = heroOf(st([janus(10)]));
+    expect([now.word, now.label]).toEqual(["지금 재설치", "솔 야누스"]);
   });
 });
 

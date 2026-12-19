@@ -50,20 +50,24 @@ export const DEFAULT_SETTINGS: Settings = {
   enabled: { janus: true, fountain: true, coupon: true, potion: true, stop: true, rune: true, lie: true },
 };
 
-/** 화면에 보일 이름·단위·범위. 알림 시점 N의 상한은 599초(SPEC FR-4 권장). */
-export const SETTING_META: Record<NumericKey, { label: string; unit: string; min: number; max: number; step: number }> = {
-  janusLeadSec: { label: "솔 야누스 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
-  fountainLeadSec: { label: "에르다 파운틴 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
-  couponLeadSec: { label: "경험치 쿠폰 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
-  potionLeadSec: { label: "재획비·소형 재획비 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1 },
-  clusterWindowSec: { label: "버프 묶음 알림 기준", unit: "초", min: 0, max: 300, step: 1 },
-  stopThresholdSec: { label: "사냥 멈춤 판정 시간", unit: "초", min: 3, max: 120, step: 1 },
-  stopRepeatSec: { label: "사냥 멈춤 반복 간격", unit: "초", min: 2, max: 120, step: 1 },
-  runeRepeatSec: { label: "룬 반복 간격", unit: "초", min: 3, max: 300, step: 1 },
-  lieRepeatSec: { label: "거짓말 탐지기 반복 간격", unit: "초", min: 2, max: 60, step: 1 },
+/**
+ * 화면에 보일 이름·단위·범위. 알림 시점 N의 상한은 599초(SPEC FR-4 권장).
+ * scale: 화면에 보일 때 곱하는 수(음량은 0~1로 저장하고 0~100%로 보여 준다).
+ * sliderMax: 슬라이더 끝값. 자주 쓰는 범위만 슬라이더로 촘촘히 고르고, 그보다 큰 값은 숫자 칸에 쳐서 넣는다(max까지).
+ */
+export const SETTING_META: Record<NumericKey, { label: string; unit: string; min: number; max: number; step: number; scale?: number; sliderMax?: number }> = {
+  janusLeadSec: { label: "솔 야누스 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1, sliderMax: 60 },
+  fountainLeadSec: { label: "에르다 파운틴 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1, sliderMax: 60 },
+  couponLeadSec: { label: "경험치 쿠폰 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1, sliderMax: 300 },
+  potionLeadSec: { label: "재획비·소형 재획비 종료 몇 초 전 알림", unit: "초", min: 1, max: 599, step: 1, sliderMax: 300 },
+  clusterWindowSec: { label: "버프 묶음 알림 기준", unit: "초", min: 0, max: 300, step: 1, sliderMax: 120 },
+  stopThresholdSec: { label: "사냥 멈춤 판정 시간", unit: "초", min: 3, max: 120, step: 1, sliderMax: 60 },
+  stopRepeatSec: { label: "사냥 멈춤 반복 간격", unit: "초", min: 2, max: 120, step: 1, sliderMax: 60 },
+  runeRepeatSec: { label: "룬 반복 간격", unit: "초", min: 3, max: 300, step: 1, sliderMax: 120 },
+  lieRepeatSec: { label: "거짓말 탐지기 반복 간격", unit: "초", min: 2, max: 60, step: 1, sliderMax: 30 },
   muteMinutes: { label: "음소거 시간", unit: "분", min: 1, max: 60, step: 1 },
   ttsRate: { label: "음성 속도", unit: "배", min: 0.5, max: 2, step: 0.1 },
-  ttsVolume: { label: "음성 볼륨", unit: "", min: 0, max: 1, step: 0.1 },
+  ttsVolume: { label: "알림 음량", unit: "%", min: 0, max: 1, step: 0.05, scale: 100 },
   pipFontScale: { label: "상태창 글씨 크기", unit: "배", min: 0.75, max: 3, step: 0.25 },
 };
 

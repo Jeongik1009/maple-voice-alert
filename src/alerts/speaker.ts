@@ -43,6 +43,11 @@ export class Speaker {
     return typeof window !== "undefined" && "speechSynthesis" in window;
   }
 
+  /** Worker가 보낸 알림(id ≠ 0)을 말하거나 트는 중 */
+  get busyWithAlert(): boolean {
+    return (this.clipId !== null && this.clipId !== 0) || (this.current !== null && this.current.id !== 0);
+  }
+
   setOptions(o: SpeakerOptions) {
     this.opts = o;
     if (this.player) this.player.volume = o.volume;

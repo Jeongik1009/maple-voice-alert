@@ -70,7 +70,7 @@ try {
     // 녹음 파일 재생: 실제 소리 대신 기록만 하고 0.3초 뒤 끝났다고 알린다
     window.__played = [];
     HTMLMediaElement.prototype.play = function () {
-      window.__played.push({ at: performance.now(), src: this.src });
+      window.__played.push({ at: performance.now(), src: this.src, volume: this.volume });
       setTimeout(() => this.dispatchEvent(new Event("ended")), 300);
       return Promise.resolve();
     };
@@ -99,7 +99,25 @@ try {
       !hidden.icons && !hidden.voice && !hidden.clips && !hidden.guide && !hidden.guideBtn && hidden.minimap && builtIn.length === 6,
       `${JSON.stringify(hidden)} / ${builtIn.join(",")}`,
     );
+    // 알림 음량: 보통 화면에 있고, 숫자 칸에 치면(Enter) 바뀌고, 들어 보기가 그 음량으로 녹음을 튼다
+    await plain.getByRole("textbox", { name: "알림 음량 숫자로 입력" }).fill("35");
+    await plain.getByRole("textbox", { name: "알림 음량 숫자로 입력" }).press("Enter");
+    await plain.getByRole("button", { name: "들어 보기" }).click();
+    await plain.waitForTimeout(300);
+    const vol = await plain.evaluate(() => ({ s: window.__mva.store.get().settings.ttsVolume, played: window.__played.map((x) => [x.src.split("/").pop(), x.volume]) }));
+    check("알림 음량: 숫자 35 입력 → 35%로 저장, 들어 보기 녹음이 그 음량", vol.s === 0.35 && vol.played.length === 1 && /rune/.test(vol.played[0][0]) && Math.abs(vol.played[0][1] - 0.35) < 1e-6, JSON.stringify(vol));
+    // 슬라이더: 방향키 한 번에 한 칸, 숫자 칸에 범위를 넘는 수를 치면 끝값으로
+    await plain.getByRole("slider", { name: "솔 야누스 종료 몇 초 전 알림" }).focus();
+    await plain.keyboard.press("ArrowRight");
+    const afterKey = await plain.evaluate(() => window.__mva.store.get().settings.janusLeadSec);
+    await plain.getByRole("textbox", { name: "에르다 파운틴 종료 몇 초 전 알림 숫자로 입력" }).fill("1000");
+    await plain.getByRole("textbox", { name: "에르다 파운틴 종료 몇 초 전 알림 숫자로 입력" }).blur();
+    const st = await plain.evaluate(() => window.__mva.store.get().settings);
+    const minus = await plain.locator('.numfield button[aria-label$="줄이기"]').count();
+    check("시간 칸이 슬라이더+숫자 입력(−/+ 없음): 방향키 10→11, 1000 입력 → 599", afterKey === 11 && st.fountainLeadSec === 599 && minus === 0, `${afterKey} / ${st.fountainLeadSec} / −버튼 ${minus}`);
+    await plain.locator(".volume-row").screenshot({ path: resolve(out, "volume_row.png") });
     await plain.screenshot({ path: resolve(out, "page_plain.png"), fullPage: true });
+    await plain.evaluate(() => window.__mva.updateSettings({ ttsVolume: 1, janusLeadSec: 10, fountainLeadSec: 5 }));
     await plain.close();
   }
   // 아래 점검은 숨긴 칸도 쓰므로 ?advanced 로 연다
@@ -144,7 +162,8 @@ try {
   {
     const label = await pip.locator(".hero-label").textContent();
     const num = Number((await pip.locator(".hero-num").textContent().catch(() => "")).replace(/[^0-9]/g, ""));
-    check("상태창 가운데에 가장 빨리 끝나는 에르다 파운틴 남은 초(43 근처)를 크게 표시", label === "에르다 파운틴" && num >= 36 && num <= 43, `${label} ${num}`);
+    const cap = await pip.locator(".hero-caption").textContent();
+    check("상태창 가운데에 재설치가 가장 가까운 에르다 파운틴 '재설치까지' 초(43−5=38 근처)를 크게 표시", label === "에르다 파운틴" && num >= 31 && num <= 38 && cap === "재설치까지", `${label} ${num} ${cap}`);
   }
   await pip.screenshot({ path: resolve(out, "pip_running.png") });
 
@@ -230,9 +249,9 @@ try {
   ]);
   const m1Start = Date.now();
   await page.waitForFunction(() => window.__mva.store.get().source?.label?.includes("03_hunting"), null, { timeout: 10000 });
-  await page.waitForFunction(() => /^1:\d\d$/.test(document.querySelector('[data-testid="remain-janus"]')?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {});
+  await page.waitForFunction(() => document.querySelector('[data-testid="remain-janus"]')?.textContent === "지금", null, { timeout: 10000 }).catch(() => {});
   const janusRemain = await page.getByTestId("remain-janus").textContent();
-  check("알림 표에 솔 야누스 남은 시간(1:21 근처)", /^1:(1\d|2[01])$/.test(janusRemain), janusRemain);
+  check("알림 표 솔 야누스 '재설치까지': 남은 1:21이 알림 기준 90초보다 적어 '지금'", janusRemain === "지금", janusRemain);
   check(
     "알림 표에 파운틴·쿠폰·비약 남은 시간",
     /초$/.test(await page.getByTestId("remain-fountain").textContent()) &&
@@ -252,6 +271,17 @@ try {
   check("야누스 N=90 → 내 녹음 파일로 한 번만(기계 음성 없음)", mine === 1 && !said.some((t) => t.includes("솔 야누스")), `내 녹음 ${mine}번, 기계 음성 ${JSON.stringify(said)}`);
   check("쿠폰 N=320 → 이름 조각이 모자라 기본 녹음 '버프 꺼져가요' 한 번(기계 음성 없음)", buffClip === 1 && !said.some((t) => t.includes("쿠폰")), JSON.stringify(playedSrc.map((x) => x.split("/").pop())));
   check("02 → 03 사이 다른 알림 없음(오인식 없음)", said.length === 0 && playedSrc.length === 2, `${JSON.stringify(said)} / 재생 ${playedSrc.length}`);
+  {
+    // 알림이 울릴 때마다 상태창이 푸른색(베이지의 보색)으로 깜빡인다: 울릴 때마다 새로 만들어 애니메이션을 다시 튼다
+    const flash = await page.evaluate(() => window.__mva.store.get().flash);
+    const fl = await pip.evaluate(() => {
+      const el = document.querySelector('[data-testid="pip-flash"]');
+      if (!el) return null;
+      const cs = getComputedStyle(el);
+      return { bg: cs.backgroundColor, anim: cs.animationName, pos: cs.position, pe: cs.pointerEvents };
+    });
+    check("알림이 울리면 상태창이 푸른색으로 깜빡임(누르기는 막지 않음)", flash >= 2 && fl?.anim === "pip-flash" && fl.pos === "fixed" && fl.pe === "none" && /rgb\(79, 127, 224\)/.test(fl.bg), `${flash}회 / ${JSON.stringify(fl)}`);
+  }
 
   // 진단 리포트: 버프 기록·음성 기록·알림 순간 버프창 그림이 들어 있다(점수 매기기용)
   {
@@ -292,6 +322,18 @@ try {
     check("견본 지우기 → 기본 견본만 남음", !row.includes("내 견본") && row.includes("기본"), row);
   }
   await page.evaluate(() => window.__mva.updateSettings({ janusLeadSec: 10, couponLeadSec: 30 }));
+  {
+    // 알림 기준 10초로 돌리면 재설치까지 = 남은 지속시간 − 10초
+    await page.waitForTimeout(400);
+    const r = await page.evaluate(() => ({
+      left: window.__mva.store.get().status.buffs.find((b) => b.cls === "SOL_JANUS")?.remainingSec,
+      shown: document.querySelector('[data-testid="remain-janus"]').textContent,
+      head: [...document.querySelectorAll("th.c-remain")].map((t) => t.textContent),
+    }));
+    const m = /^(\d+):(\d\d)$/.exec(r.shown) ?? /^()(\d+)초$/.exec(r.shown);
+    const sec = m ? Number(m[1] || 0) * 60 + Number(m[2]) : NaN;
+    check("야누스 재설치까지 = 남은 지속시간 − 알림 기준(10초), 표 머리 '재설치까지'", Math.abs(sec - (r.left - 10)) <= 1.5 && r.head[0] === "재설치까지" && r.head[1] === "남은 시간", `${r.shown} / 남은 ${r.left?.toFixed(1)}초 / ${r.head.join(",")}`);
+  }
 
   // M2) 사냥 멈춤: 03과 "데미지가 8px 떠오른 03"을 1초씩 번갈아 틀면 활동, 02만 틀면 9초 뒤 멈춤 알림.
   {

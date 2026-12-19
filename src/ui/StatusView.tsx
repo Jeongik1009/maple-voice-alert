@@ -1,7 +1,7 @@
 import type { Controller, UiState } from "./controller";
 import { useStore } from "./store";
-import type { StatusSnapshot } from "../worker/protocol";
-import { READY, buffsOf, fmtRemain, huntText, remainText, runeText } from "./alertRows";
+import type { BuffStatus, StatusSnapshot } from "../worker/protocol";
+import { READY, buffsOf, fmtRecast, fmtRemain, huntText, recastSec, runeText, timerText } from "./alertRows";
 import { CLASS_NAME } from "../detectors/buffbar/matcher";
 import { Icon } from "./icons";
 
@@ -47,7 +47,7 @@ export interface Hero {
   caption: string;
 }
 
-export function heroOf(st: Pick<UiState, "sessionOn" | "status">): Hero {
+export function heroOf(st: Pick<UiState, "sessionOn" | "status" | "settings">): Hero {
   const top = visibleAlerts(st.status)[0];
   if (top) {
     return {
@@ -59,12 +59,18 @@ export function heroOf(st: Pick<UiState, "sessionOn" | "status">): Hero {
   }
   if (!st.sessionOn) return { tone: "idle", label: "알리미", word: "정지", caption: "메인 화면에서 사냥 시작을 누르세요" };
   if (st.status?.session !== "running") return { tone: "warn", label: "알리미", word: "대기 중", caption: "게임 화면을 확인하고 있습니다" };
-  // 경고가 없으면 가장 빨리 끝나는 초 단위 스킬·버프
-  const next = (st.status.buffs ?? []).filter((b) => b.precision === "second" && b.remainingSec > 0)[0];
+  // 경고가 없으면 다음에 할 일: 재설치 시점이 가장 가까운 스킬, 또는 가장 빨리 끝나는 초 단위 버프.
+  // 스킬은 "재설치까지"(남은 지속시간 − 알림 기준), 버프는 남은 시간을 보여 준다.
+  const due = (b: BuffStatus) => recastSec(b, st.settings) ?? b.remainingSec;
+  const next = (st.status.buffs ?? [])
+    .filter((b) => b.precision === "second" && b.remainingSec > 0)
+    .sort((a, b) => due(a) - due(b))[0];
   if (next) {
-    const txt = fmtRemain(next);
+    const recast = recastSec(next, st.settings) !== null;
+    const txt = fmtRecast(next, st.settings);
+    if (txt === "지금") return { tone: "ok", label: CLASS_NAME[next.cls], word: "지금 재설치", caption: "다시 설치할 때입니다" };
     const short = txt.endsWith("초");
-    return { tone: "ok", label: CLASS_NAME[next.cls], num: short ? txt.slice(0, -1) : txt, unit: short ? "초" : "", caption: "다음 알림" };
+    return { tone: "ok", label: CLASS_NAME[next.cls], num: short ? txt.slice(0, -1) : txt, unit: short ? "초" : "", caption: recast ? "재설치까지" : "남은 시간" };
   }
   return { tone: "ok", label: "알리미", word: "감시 중", caption: "알림이 생기면 여기에 크게 표시합니다" };
 }
@@ -88,7 +94,7 @@ export function StatusView({ c }: { c: Controller }) {
   const muted = !!s && s.mutedForMs > 0;
   const en = st.settings.enabled;
   const pending = (k: keyof typeof READY) => (READY[k] ? "—" : "준비 중");
-  const remain = (k: keyof typeof READY) => (READY[k] ? (buffsOf(k, s).length ? remainText(k, s) : "—") : "준비 중");
+  const remain = (k: keyof typeof READY) => (READY[k] ? (buffsOf(k, s).length ? timerText(k, s, st.settings) : "—") : "준비 중");
   const hunt = st.sessionOn ? huntText(s?.hunting ?? null, st.settings.stopThresholdSec) : { text: "대기", tone: "" as const };
   const rn = st.sessionOn ? runeText(s?.rune ?? null) : { text: "대기", tone: "" as const };
   const tileTone = (t: string) => (t === "ok" ? "" : t === "bad" || t === "warn" ? t : "muted");
@@ -96,6 +102,8 @@ export function StatusView({ c }: { c: Controller }) {
   const cp = [...(en.coupon ? buffsOf("coupon", s) : []), ...(en.potion ? buffsOf("potion", s) : [])].sort((a, b) => a.remainingSec - b.remainingSec)[0];
   return (
     <div class={`pip tone-${hero.tone}`} style={{ "--scale": String(st.settings.pipFontScale) }}>
+      {/* 알림이 울릴 때마다 베이지의 보색(푸른색)으로 살짝 깜빡인다. key가 바뀌면 애니메이션을 처음부터 다시 튼다. */}
+      {st.flash > 0 && <div key={st.flash} class="pip-flash" data-testid="pip-flash" aria-hidden="true" />}
       <div class="pip-top">
         <span class="eyebrow">사냥 알리미</span>
         {muted && (
@@ -130,8 +138,8 @@ export function StatusView({ c }: { c: Controller }) {
       <div class="tiles">
         <Tile label="게임 화면" value={lay.text} tone={lay.cls} />
         {/* 남은 시간·상태가 있는 것만 칸으로 둔다. 사냥 멈춤·거짓말 탐지기 경고는 생기면 가운데 큰 칸에 뜬다. */}
-        {en.janus && <Tile label="솔 야누스" value={remain("janus")} tone={buffsOf("janus", s).length ? "" : "muted"} />}
-        {en.fountain && <Tile label="에르다 파운틴" value={remain("fountain")} tone={buffsOf("fountain", s).length ? "" : "muted"} />}
+        {en.janus && <Tile label="야누스 재설치까지" value={remain("janus")} tone={buffsOf("janus", s).length ? "" : "muted"} />}
+        {en.fountain && <Tile label="파운틴 재설치까지" value={remain("fountain")} tone={buffsOf("fountain", s).length ? "" : "muted"} />}
         {(en.coupon || en.potion) && (
           <Tile label={cp ? CLASS_NAME[cp.cls].replace("재물 획득의 비약", "재획비").replace("경험치 ", "") : "쿠폰·비약"} value={cp ? fmtRemain(cp) : "—"} tone={cp ? "" : "muted"} />
         )}

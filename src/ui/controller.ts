@@ -62,6 +62,8 @@ export interface UiState {
   minimapManual: ManualMinimap | null;
   /** 배포된 새 버전이 있음(탭을 오래 열어 두면 옛 버전으로 계속 돌기 때문) */
   updateAvailable: boolean;
+  /** 알림이 울린 횟수. 바뀔 때마다 상태창이 한 번 깜빡인다(0이면 아직 없음). */
+  flash: number;
 }
 
 /** 앱 전체 동작. UI 컴포넌트는 이 객체의 메서드만 부른다. */
@@ -84,6 +86,7 @@ export class Controller {
     damageModel: loadDamageModel(localStorage),
     minimapManual: loadMinimapManual(localStorage),
     updateAvailable: false,
+    flash: 0,
   });
   private worker: Worker;
   private speaker: Speaker;
@@ -149,8 +152,10 @@ export class Controller {
   private onWorker(m: FromWorker) {
     switch (m.t) {
       case "speech":
-        if (m.cmd.type === "speak") this.speaker.speak(m.cmd.id, m.cmd.text, m.cmd.clips);
-        else this.speaker.cancel();
+        if (m.cmd.type === "speak") {
+          this.speaker.speak(m.cmd.id, m.cmd.text, m.cmd.clips);
+          this.store.set({ flash: this.store.get().flash + 1 });
+        } else this.speaker.cancel();
         break;
       case "status":
         this.store.set({ status: m.s });
@@ -342,6 +347,13 @@ export class Controller {
     this.speaker.preview(voiceURI);
   }
 
+  /** 알림 음량 "들어 보기": 기본 녹음 "룬 떴어요"를 지금 음량으로 튼다. 알림을 말하는 중이면 끊지 않는다. */
+  previewVolume(): boolean {
+    if (this.speaker.busyWithAlert) return false;
+    this.speaker.say("룬이 생성되었습니다", ["rune"]);
+    return true;
+  }
+
   recalibrate() {
     this.post({ t: "recalibrate" });
   }
@@ -468,7 +480,7 @@ export class Controller {
     const { alertShots, ...diag } = (await this.request<Extract<FromWorker, { t: "diag" }>>((reqId) => ({ t: "getDiag", reqId }))).diag;
     const frame = this.src ? await this.grab("진단") : null;
     const report = {
-      app: "maple-voice-alert M4 (ui v0.7)",
+      app: "maple-voice-alert M4 (ui v0.8)",
       templates: this.store.get().templates.map((t) => ({ cls: t.cls, user: t.user })),
       buffs: this.store.get().status?.buffs ?? [],
       userAgent: navigator.userAgent,
