@@ -75,6 +75,11 @@ export interface HealthConfig {
   /** 이 값보다 작은 평균 차이는 '같은 화면'으로 본다(캡처 잡음 대비). */
   sameDiff: number;
   slowLatencyMs: number;
+  /**
+   * 판정(check) 사이가 이보다 길면 분석 자체가 멈췄던 것(브라우저·PC가 잠깐 굳음)으로 본다.
+   * 그 사이 프레임이 없던 것은 게임 탓이 아니므로, 다시 돌기 시작한 때부터 시간을 새로 잰다.
+   */
+  stallMs: number;
 }
 
 export const DEFAULT_HEALTH: HealthConfig = {
@@ -84,6 +89,7 @@ export const DEFAULT_HEALTH: HealthConfig = {
   darkLuma: 10,
   sameDiff: 0.5,
   slowLatencyMs: 1000,
+  stallMs: 2000,
 };
 
 export interface HealthState {
@@ -92,6 +98,8 @@ export interface HealthState {
   /** 처리 지연 경고(PiP 표시만) */
   slow: boolean;
   lastFrameAt: number | null;
+  /** 이번 판정에서 분석이 멈췄다 다시 돈 것을 알았으면 멈춰 있던 시간(ms). 진단 기록용 */
+  stalledMs?: number;
 }
 
 /**
@@ -108,6 +116,9 @@ export class HealthMonitor {
   private ended = false;
   private layoutLost = false;
   private latency = 0;
+  private lastCheckAt: number | null = null;
+  /** 분석이 멈췄다 다시 돈 시각(그 전 시간은 세지 않는다) */
+  private resumedAt = -Infinity;
 
   constructor(
     now: number,
@@ -150,13 +161,20 @@ export class HealthMonitor {
 
   check(now: number): HealthState {
     const issues: HealthIssue[] = [];
-    if (this.ended) return { issues: ["shareEnded"], slow: false, lastFrameAt: this.lastFrameAt };
-    const since = this.lastFrameAt ?? this.startedAt;
+    let stalledMs: number | undefined;
+    if (this.lastCheckAt !== null && now - this.lastCheckAt > this.cfg.stallMs) {
+      stalledMs = now - this.lastCheckAt;
+      this.resumedAt = now;
+    }
+    this.lastCheckAt = Math.max(this.lastCheckAt ?? now, now);
+    if (this.ended) return { issues: ["shareEnded"], slow: false, lastFrameAt: this.lastFrameAt, stalledMs };
+    const from = (t: number) => Math.max(t, this.resumedAt);
+    const since = from(this.lastFrameAt ?? this.startedAt);
     if (now - since >= this.cfg.noFrameMs) issues.push("noFrames");
-    else if (this.darkSince !== null && now - this.darkSince >= this.cfg.darkMs) issues.push("dark");
-    else if (this.lastFrameAt !== null && now - this.lastChangeAt >= this.cfg.frozenMs) issues.push("frozen");
+    else if (this.darkSince !== null && now - from(this.darkSince) >= this.cfg.darkMs) issues.push("dark");
+    else if (this.lastFrameAt !== null && now - from(this.lastChangeAt) >= this.cfg.frozenMs) issues.push("frozen");
     // 화면이 멈췄으면 게임 영역을 못 찾는 건 당연하므로 따로 말하지 않는다.
     if (issues.length === 0 && this.layoutLost) issues.push("layoutLost");
-    return { issues, slow: this.latency > this.cfg.slowLatencyMs, lastFrameAt: this.lastFrameAt };
+    return { issues, slow: this.latency > this.cfg.slowLatencyMs, lastFrameAt: this.lastFrameAt, stalledMs };
   }
 }

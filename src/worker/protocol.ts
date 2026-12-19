@@ -239,7 +239,7 @@ export interface DiagReport {
   frameIntervalHidden: TickStatsJSON;
   detectors: Record<string, DetectorStats>;
   latencyMaxMs: number;
-  healthLog: { atMs: number; issues: HealthIssue[] }[];
+  healthLog: { atMs: number; issues: HealthIssue[]; note?: string }[];
   /** 버프 추적·알림 기록(시각: wall = Date.now()). 점수 매기기용 */
   buffLog: BuffLogEntry[];
   /** 알림을 올린 순간의 버프창 그림(최근 몇 장) */

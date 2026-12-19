@@ -824,6 +824,11 @@ function stopSession() {
 function checkHealth(t: number) {
   if (!health) return;
   const st = health.check(t);
+  if (st.stalledMs !== undefined) {
+    // 분석이 통째로 멈췄던 시간은 게임 탓이 아니므로 경고하지 않고 기록만 남긴다
+    healthLog.push({ atMs: Math.round(t - startedAt), issues: st.issues, note: `분석이 ${(st.stalledMs / 1000).toFixed(1)}초 멈췄다 다시 돎(브라우저·PC)` });
+    if (healthLog.length > 200) healthLog.shift();
+  }
   const keys = new Set(st.issues.map((i) => HEALTH_KEY[i]));
   // 녹음 조각 이름은 알림 key와 같다(health:share / health:frozen / health:layout)
   for (const i of st.issues)

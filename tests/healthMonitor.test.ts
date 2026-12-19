@@ -75,7 +75,31 @@ describe("HealthMonitor", () => {
     feed(h, 0, 2000, () => (k++ % 2 ? a : b));
     h.setLayoutLost(true);
     expect(h.check(2000).issues).toEqual(["layoutLost"]);
+    for (let t = 2250; t < 8000; t += 250) h.check(t);
     expect(h.check(8000).issues).toEqual(["noFrames"]);
+  });
+
+  it("분석 자체가 25초 굳었다 풀리면(브라우저·PC 멈칫) 바로 '멈췄습니다'라고 하지 않고 시간을 새로 잰다", () => {
+    // 2026-12-19 진단: 틱·프레임·판정이 함께 25.6초 끊겼다가, 풀리자마자 noFrames를 말하고 0.2초 뒤 프레임이 다시 옴
+    const h = new HealthMonitor(0);
+    let k = 0;
+    feed(h, 0, 2000, () => (k++ % 2 ? a : b));
+    for (let t = 0; t <= 2000; t += 250) h.check(t);
+    const resumed = h.check(27600);
+    expect(resumed.issues).toEqual([]);
+    expect(resumed.stalledMs).toBe(25600);
+    h.onFrame(27800, summarizeFrame(a));
+    for (let t = 27850; t <= 30000; t += 250) expect(h.check(t).issues).toEqual([]);
+  });
+
+  it("다시 돈 뒤에도 프레임이 계속 안 오면 그때부터 5초 뒤 noFrames", () => {
+    const h = new HealthMonitor(0);
+    feed(h, 0, 2000, () => a);
+    for (let t = 0; t <= 2000; t += 250) h.check(t);
+    h.check(27600);
+    let first = -1;
+    for (let t = 27850; t <= 34000 && first < 0; t += 250) if (h.check(t).issues.includes("noFrames")) first = t;
+    expect(first).toBe(32600);
   });
 
   it("처리 지연이 1초를 넘으면 slow 표시", () => {

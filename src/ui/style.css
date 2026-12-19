@@ -336,7 +336,7 @@ body.pip-body { background: var(--surface); }
   animation: pip-flash 1.4s ease-in-out 1 forwards;
 }
 [data-theme="dark"] .pip-flash { background: #6f97ee; }
-@keyframes pip-flash { 0%, 100% { opacity: 0; } 20% { opacity: 0.38; } 45% { opacity: 0.06; } 70% { opacity: 0.32; } }
+@keyframes pip-flash { 0%, 100% { opacity: 0; } 20% { opacity: 0.5; } 45% { opacity: 0.08; } 70% { opacity: 0.45; } }
 .pip-top { display: flex; align-items: center; gap: 8px; }
 .pip-top .eyebrow { margin: 0; font-size: calc(12px * var(--scale)); }
 .pip-top .icon-btn { margin-left: auto; }
