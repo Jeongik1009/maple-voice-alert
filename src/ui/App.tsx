@@ -1006,7 +1006,11 @@ function ReplayPanel({ c }: { c: Controller }) {
             min={1}
             max={60}
             value={hold}
-            onChange={(e) => setHold(Number((e.target as HTMLInputElement).value))}
+            // input마다 반영: change에서만 받으면 그 사이 화면 갱신이 칸을 옛 값으로 되돌린다
+            onInput={(e) => {
+              const v = Number((e.target as HTMLInputElement).value);
+              if (v >= 1 && v <= 60) setHold(v);
+            }}
           />
           초
         </label>
