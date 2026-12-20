@@ -127,6 +127,8 @@
     "user_ingame_captcha_red_1365x760.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "실제 게임 화면 전체(2026-12-20, 알리지 못한 탐지기). 파란 판 한글 입력형, 빨간 바탕 글자 그림 띠, 초 46", "verified": true },
     "user_ingame_captcha_cyan_1356x750.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "같은 탐지기, 한 번 틀린 뒤(세번 남았습니다). 하늘색 바탕 글자 그림 띠, 판 위치가 바뀜, 초 38", "verified": true },
     "user_blue_captcha_red.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "위 실제 화면에서 판만 자름(반투명 판이라 뒤 게임 화면이 조금 비침)", "verified": true },
-    "user_blue_captcha_cyan.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "위 실제 화면에서 판만 자름", "verified": true }
+    "user_blue_captcha_cyan.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "위 실제 화면에서 판만 자름", "verified": true },
+    "neg_odium_lab_wall_a_683x200.png": { "type": "NONE", "lie_detector": false, "note": "실제 오탐(2026-12-20 진단 19:40:14). Worker가 보는 1/2 그림의 위쪽 200줄. 맨 위 벽의 하늘색 빛 로봇 머리 무늬를 파란 판 한글 입력형으로 잘못 알림. scale 1로 검사", "verified": true },
+    "neg_odium_lab_wall_b_683x200.png": { "type": "NONE", "lie_detector": false, "note": "같은 맵 같은 무늬(19:30:51)", "verified": true }
   }
 }

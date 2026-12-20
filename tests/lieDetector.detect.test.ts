@@ -220,6 +220,23 @@ describe("거짓말 탐지기 감지: 오탐 금지", () => {
     expect(okOf(paste(bg, fg, 500, 300)).filter((h) => h.type === "TEXT_CAPTCHA")).toEqual([]);
   });
 
+  // 2026-12-20 진단: 오디움 '잠긴 문 뒤 실험실 2' 위쪽 벽의 하늘색 빛 로봇 머리 무늬가 파란 판 한글 입력형으로 세 번 잘못 알림.
+  // Worker가 보는 1/2 그림(683폭)의 위쪽 200줄만 잘라 둔 것(아래쪽 캐릭터 이름·채팅은 뺌). scale 1로 검사.
+  for (const f of ["neg_odium_lab_wall_a_683x200", "neg_odium_lab_wall_b_683x200"])
+    test(`실제 오탐 화면 ${f} → 없음`, async () => {
+      const img = await loadFixture(`lie_detector/${f}.png`);
+      const all = findLieDetector(img, imgRect(img), 1);
+      expect(all.filter((c) => c.ok)).toEqual([]);
+    });
+
+  test("파란 판이 화면 위로 잘려 띠 위쪽이 안 보이면 아니다", () => {
+    const fg = lie.user_blue_captcha_red;
+    const bg = full.f01;
+    // 판을 화면 맨 위에 붙여 띠 위 판(안내 글줄·초 숫자 자리)이 화면 밖으로 나가게 한다
+    const cut = { ...fg, data: fg.data.slice(110 * fg.width * 4), height: fg.height - 110 };
+    expect(okOf(paste(bg, cut, 500, 0)).filter((h) => h.type === "BLUE_CAPTCHA")).toEqual([]);
+  });
+
   test("1366×768 한 번 검사 시간(Node): 200ms 이하", () => {
     const t = performance.now();
     for (let i = 0; i < 3; i++) findLieDetector(full.f05, imgRect(full.f05));

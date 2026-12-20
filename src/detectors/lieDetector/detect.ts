@@ -448,6 +448,13 @@ function blueCaptcha(sm: Small): SmallCand[] {
     if (sw < 40 || sh < 8 || sw / sh < 2.5 || sw / sh > 9) continue;
     const ink = ratioIn(K, w, b);
     if (ink < 0.55) continue;
+    // 진짜 글자 그림 띠는 반듯한 사각형이라 맨 위·아래 두 줄이 꽉 찬다(실측 0.82~0.98).
+    // 벽의 하늘색 빛 무늬(오디움 실험실 로봇 머리)는 위아래가 둥글어 0.5 안팎. 왼·오른 끝은 1/2 축소 위상에 따라 흔들려 보지 않는다.
+    const rowTop = ratioIn(K, w, { ...b, bottom: b.top + 1 });
+    const rowBottom = ratioIn(K, w, { ...b, top: b.bottom - 1 });
+    if (Math.min(rowTop, rowBottom) < 0.6) continue;
+    // 판 전체(띠 위 안내 글줄·초 숫자 자리)가 화면 안에 있어야 한다. 화면 위 끝에 걸린 무늬는 판이 잘려 보이지 않으므로 판정하지 않는다.
+    if (b.top - Math.round(0.55 * sw) < 0) continue;
     const m = Math.max(3, Math.round(0.08 * sw));
     // 띠 양옆 여백과 띠 위쪽(안내 글줄이 있는 곳)이 파란 판.
     // 실측: 진짜 판 80~95%, 탐지기가 아닌 실제 게임 화면(진단 프레임·알림 그림 178장)은 옆 5%·위 12% 이하
