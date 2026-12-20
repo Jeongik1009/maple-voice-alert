@@ -4,7 +4,8 @@ import type { LieCandidate, LieType } from "./detect";
 
 /**
  * 거짓말 탐지기 상태 기계(FR-7, SPEC §7). 정밀도 우선: 놓치는 편이 잘못 울리는 것보다 낫다.
- * none --(초당 1회 검사에서 3번 연속, 같은 자리, 단서 2개 이상)--> present(알림 P0, 반복은 AlertManager repeatSec)
+ * none --(초당 1회 검사에서 3번, 같은 자리, 단서 2개 이상. 사이에 한 번 놓친 검사는 봐준다)--> present(알림 P0, 반복은 AlertManager repeatSec)
+ *   (2026-12-20 실제 탐지기: 반투명 판 뒤 스킬 효과로 검사 몇 번에 한 번씩 놓쳐 "1·2번 → 끊김"을 되풀이하다 못 알림)
  *      --(3초 이상 연속 미검출)--> none
  * - 카운트다운형(2회·5회 클릭)만 보일 때는 연속 구간 안에서 카운트다운 숫자가 한 번 이상 바뀌어야 한다
  *   (가만히 있는 노란 글씨 장식을 거르는 시간 단서).
@@ -13,6 +14,8 @@ import type { LieCandidate, LieType } from "./detect";
 export type LieState = "off" | "none" | "present" | "paused";
 
 export const CONFIRM_HITS = 3;
+/** 연속으로 치는 동안 봐주는 놓친 검사 수(이보다 많이 연달아 놓치면 처음부터) */
+export const MISS_TOLERANCE = 1;
 export const GONE_AFTER_MS = 3000;
 
 export type LieEvent =
@@ -57,6 +60,7 @@ const overlaps = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a
 export class LieMachine {
   private state: LieState = "off";
   private streak = 0;
+  private misses = 0;
   private prev: Rect[] = [];
   /** 직전 검사의 카운트다운 숫자 요약들, 숫자가 바뀐 적이 있는지 */
   private prevThumbs: number[][] | null = null;
@@ -70,6 +74,7 @@ export class LieMachine {
 
   private reset() {
     this.streak = 0;
+    this.misses = 0;
     this.prev = [];
     this.prevThumbs = null;
     this.digitChanged = false;
@@ -120,11 +125,13 @@ export class LieMachine {
       events.push({ type: "unpaused" });
     }
     if (this.state === "none") {
-      if (!hits.length) this.reset();
-      else {
+      if (!hits.length) {
+        if (++this.misses > MISS_TOLERANCE) this.reset();
+      } else {
         const boxes = hits.map((h) => h.box);
         const continues = this.streak > 0 && boxes.some((b) => this.prev.some((p) => overlaps(b, p)));
         if (!continues) this.reset();
+        this.misses = 0;
         this.streak++;
         this.prev = boxes;
         // 카운트다운: 한 화면에 후보가 여럿일 수 있으므로, 직전 검사의 모든 숫자 모양과 닮지 않았을 때만 "숫자가 바뀜"

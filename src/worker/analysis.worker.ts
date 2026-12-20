@@ -101,6 +101,19 @@ const buffLog: BuffLogEntry[] = [];
 const alertShots: DiagReport["alertShots"] = [];
 const BUFF_LOG_MAX = 600;
 const ALERT_SHOTS_MAX = 32;
+/** 같은 문장 그림은 최근 몇 장만(2026-12-20 진단: 야누스 알림 그림 25장이 칸을 채워 탐지기 근소 탈락 그림이 밀려남) */
+const SAME_SHOT_MAX = 4;
+const isLieShot = (text: string) => text.includes("탐지기");
+/** 알림 순간 그림을 남긴다. 같은 문장은 SAME_SHOT_MAX장까지, 칸이 차면 탐지기 그림이 아닌 가장 오래된 것부터 지운다. */
+function keepShot(shot: DiagReport["alertShots"][number]) {
+  alertShots.push(shot);
+  const same = alertShots.filter((a) => a.text === shot.text);
+  if (same.length > SAME_SHOT_MAX) alertShots.splice(alertShots.indexOf(same[0]), 1);
+  if (alertShots.length > ALERT_SHOTS_MAX) {
+    const i = alertShots.findIndex((a) => !isLieShot(a.text));
+    alertShots.splice(i >= 0 ? i : 0, 1);
+  }
+}
 function logBuff(e: Omit<BuffLogEntry, "wall" | "atMs">) {
   buffLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
   if (buffLog.length > BUFF_LOG_MAX) buffLog.shift();
@@ -201,8 +214,7 @@ scheduler.register("buffbar", 4, ({ f }) => {
     const text = res.alerts.map((a) => a.text).join(" / ");
     const wall = Date.now();
     roiCanvas.convertToBlob({ type: "image/png" }).then((png) => {
-      alertShots.push({ wall, text, png });
-      if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+      keepShot({ wall, text, png });
     });
   }
 });
@@ -477,8 +489,7 @@ function shootMinimap(img: ImageData, r: Rect, text: string) {
   c.getContext("2d")!.putImageData(img, -x, -y, x, y, w, h);
   const wall = Date.now();
   c.convertToBlob({ type: "image/png" }).then((png) => {
-    alertShots.push({ wall, text, png });
-    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+    keepShot({ wall, text, png });
   });
 }
 
@@ -497,6 +508,10 @@ let lieCanvas = new OffscreenCanvas(1, 1);
 let lieCtx = lieCanvas.getContext("2d", { willReadFrequently: true })!;
 let lieNearShots = 0;
 const LIE_NEAR_SHOTS_MAX = 6;
+/** 단서가 다 맞은 후보가 보였지만 아직 알리지 않은 순간의 게임 화면(놓친 탐지기 확인용): 세션당 6장, 30초 간격 */
+const LIE_CAND_SHOTS_MAX = 6;
+let lieCandShots = 0;
+let lastLieCandShotAt = -Infinity;
 let lastLieNearLogAt = 0;
 let lastLieNearShotAt = -1e9;
 let prevNear: LieCandidate[] = [];
@@ -505,6 +520,7 @@ const P0: Priority = 0;
 const LIE_NAME: Record<LieType, string> = {
   COUNTDOWN_TEXT: "클릭형(노란 글씨·카운트다운)",
   TEXT_CAPTCHA: "한글 입력형",
+  BLUE_CAPTCHA: "한글 입력형(파란 판)",
   SENTENCE: "문장 고르기",
   MUSHROOM: "비올레타 찾기",
   LD_WINDOW: "LIE DETECTOR 창",
@@ -572,6 +588,11 @@ scheduler.register("lie", 1, ({ f }) => {
     logLie({ type: "alert", state: "present", text: LIE_TEXT, lieType: c?.type, clues: c?.clues, box: c?.box });
     shootLie(img, null, `거짓말 탐지기 알림: ${c ? LIE_NAME[c.type] : ""}(게임 화면 1/2)`);
   } else if (res.alert === "clear") alerts.clear("lie");
+  else if (hits.length && res.snap.state === "none" && lieCandShots < LIE_CAND_SHOTS_MAX && t - lastLieCandShotAt >= 30_000) {
+    lieCandShots++;
+    lastLieCandShotAt = t;
+    shootLie(img, null, `탐지기 후보(아직 알리지 않음 ${lie.streakCount}/3): ${hits.map((c) => LIE_NAME[c.type]).join(", ")}(게임 화면 1/2)`);
+  }
 
   // 근소 탈락(단서 1개): 기록은 10초에 한 번. 같은 자리에 2번 연속 나온 것만 그림을 남긴다(세션당 6장, 1분 간격).
   const near = found.filter((c) => !c.ok && c.clues.length > 0);
@@ -605,8 +626,7 @@ function shootLie(img: ImageData, r: Rect | null, text: string) {
   c.getContext("2d")!.drawImage(full, 0, 0, c.width, c.height);
   const wall = Date.now();
   c.convertToBlob({ type: "image/png" }).then((png) => {
-    alertShots.push({ wall, text, png });
-    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+    keepShot({ wall, text, png });
   });
 }
 
@@ -625,8 +645,7 @@ function shootHunt(w: number, h: number, text: string) {
   c.getContext("2d")!.drawImage(huntCanvas, 0, 0, c.width, c.height);
   const wall = Date.now();
   c.convertToBlob({ type: "image/png" }).then((png) => {
-    alertShots.push({ wall, text, png });
-    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+    keepShot({ wall, text, png });
   });
 }
 
@@ -643,8 +662,7 @@ function shootExp(er: { left: number; top: number; right: number; bottom: number
   const wall = Date.now();
   logHunt({ type: "event", state: hunt.current, text: `데미지 없이 EXP 영역 변화(${n}칸)` });
   c.convertToBlob({ type: "image/png" }).then((png) => {
-    alertShots.push({ wall, text: `EXP 영역 변화(${n}칸)`, png });
-    if (alertShots.length > ALERT_SHOTS_MAX) alertShots.shift();
+    keepShot({ wall, text: `EXP 영역 변화(${n}칸)`, png });
   });
 }
 
@@ -803,6 +821,8 @@ function startSession() {
   logRune({ type: "session", text: "start" });
   if (settings.enabled.lie) lie.start();
   lieNearShots = 0;
+  lieCandShots = 0;
+  lastLieCandShotAt = -Infinity;
   lastLieNearShotAt = -1e9;
   prevNear = [];
   logLie({ type: "session", text: "start" });

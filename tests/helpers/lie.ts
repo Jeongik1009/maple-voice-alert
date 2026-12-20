@@ -17,6 +17,9 @@ export const LIE_FIXTURES = {
   user_sentence_select: { cap: 0, type: "SENTENCE" },
   user_transparent_shape: { cap: 0, type: "LD_WINDOW" },
   user_audio_keypad: { cap: 0, type: "LD_WINDOW" },
+  /** 2026-12-20 실제 게임 화면에서 자른 파란 판 한글 입력형(판이 반투명이라 뒤 게임 화면이 조금 비침) */
+  user_blue_captcha_red: { cap: 0, type: "BLUE_CAPTCHA" },
+  user_blue_captcha_cyan: { cap: 0, type: "BLUE_CAPTCHA" },
 } as const;
 export type LieFixture = keyof typeof LIE_FIXTURES;
 

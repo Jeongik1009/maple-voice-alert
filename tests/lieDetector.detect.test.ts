@@ -69,7 +69,7 @@ describe("거짓말 탐지기 감지: 알려진 유형(단서 2개 이상)", () 
   });
 
   test("Worker 경로(drawImage로 1/2 줄인 그림, scale 1)도 같은 결과", () => {
-    for (const n of ["wiki_click_5x", "user_sentence_select", "wiki_mushroom_order", "user_audio_keypad", "wiki_text_captcha"] as LieFixture[]) {
+    for (const n of ["wiki_click_5x", "user_sentence_select", "wiki_mushroom_order", "user_audio_keypad", "wiki_text_captcha", "user_blue_captcha_red", "user_blue_captcha_cyan"] as LieFixture[]) {
       const bg = full.f01;
       const fg = lie[n];
       const img = half(paste(bg, fg, (bg.width - fg.width) >> 1, ((bg.height - fg.height) >> 1) - 40));
@@ -78,6 +78,84 @@ describe("거짓말 탐지기 감지: 알려진 유형(단서 2개 이상)", () 
     }
     const nh = half(notice);
     expect(findLieDetector(nh, imgRect(nh), 1).some((c) => c.ok)).toBe(true);
+  });
+});
+
+describe("파란 판 한글 입력형(2026-12-20 실제 게임에서 못 알린 탐지기)", () => {
+  const INGAME = {
+    user_ingame_captcha_red_1365x760: { left: 290, top: 70, right: 528, bottom: 290 },
+    user_ingame_captcha_cyan_1356x750: { left: 395, top: 122, right: 633, bottom: 340 },
+  };
+  const shots = {} as Record<keyof typeof INGAME, Img>;
+  beforeAll(async () => {
+    for (const k of Object.keys(INGAME) as (keyof typeof INGAME)[]) shots[k] = await loadFixture(`lie_detector/${k}.png`);
+  });
+  const blueOf = (img: Img, scale: 1 | 2 = 2) => findLieDetector(img, imgRect(img), scale).filter((c) => c.ok && c.type === "BLUE_CAPTCHA");
+
+  for (const k of Object.keys(INGAME) as (keyof typeof INGAME)[])
+    test(`${k}: 게임 화면 그대로 → 파란 판 + 글자 그림 띠(+ 노란 초 숫자)`, () => {
+      const p = INGAME[k];
+      const hits = blueOf(shots[k]);
+      expect(hits).toHaveLength(1);
+      const b = hits[0].box;
+      expect(b.left).toBeGreaterThanOrEqual(p.left - 10);
+      expect(b.right).toBeLessThanOrEqual(p.right + 10);
+      expect(b.top).toBeGreaterThanOrEqual(p.top - 10);
+      expect(b.bottom).toBeLessThanOrEqual(p.bottom + 10);
+      expect(hits[0].clues).toEqual(["빨강·하늘색 글자 그림", "파란 판", "노란 초 숫자"]);
+      // Worker 경로(1/2로 줄여 넘김)
+      expect(blueOf(half(shots[k]), 1)).toHaveLength(1);
+    });
+
+  test("뒤 화면의 스킬 효과가 반투명 판에 비쳐도(다른 게임 화면을 10~15% 섞음) 대부분 찾는다", () => {
+    // 실제 기록: 판 뒤 효과 때문에 검사 몇 번에 한 번씩 놓침. 상태 기계는 한 번 놓친 것을 봐준다.
+    let seed = 11;
+    const rnd = () => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff;
+    const bgs = KEYS.map((k) => full[k]);
+    let ok = 0;
+    let n = 0;
+    for (const k of Object.keys(INGAME) as (keyof typeof INGAME)[]) {
+      const img = shots[k];
+      const p = INGAME[k];
+      for (let i = 0; i < 12; i++) {
+        const a = 0.1 + 0.05 * rnd();
+        const bg = bgs[Math.floor(rnd() * bgs.length)];
+        const ox = Math.floor(rnd() * 600);
+        const oy = Math.floor(rnd() * 300);
+        const v = { ...img, data: new Uint8ClampedArray(img.data) };
+        for (let y = p.top; y < p.bottom; y++)
+          for (let x = p.left; x < p.right; x++) {
+            const s = (y * img.width + x) * 4;
+            const t = (((y + oy) % bg.height) * bg.width + ((x + ox) % bg.width)) * 4;
+            for (let c = 0; c < 3; c++) v.data[s + c] = Math.round((1 - a) * img.data[s + c] + a * bg.data[t + c]);
+          }
+        n++;
+        if (blueOf(v).length) ok++;
+      }
+    }
+    expect(ok / n).toBeGreaterThanOrEqual(0.9);
+  });
+
+  test("파란 판 없이 글자 그림 띠만 게임 화면에 있으면 아니다", () => {
+    const src = shots.user_ingame_captcha_red_1365x760;
+    const strip = { left: 313, top: 202, right: 511, bottom: 249 };
+    const w = strip.right - strip.left;
+    const h = strip.bottom - strip.top;
+    const data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) data.set(src.data.subarray(((strip.top + y) * src.width + strip.left) * 4, ((strip.top + y) * src.width + strip.right) * 4), y * w * 4);
+    for (const k of KEYS) expect(blueOf(paste(full[k], { data, width: w, height: h }, 600, 400)), k).toEqual([]);
+  });
+
+  test("글자 그림 띠가 없는 파란 판(예: 다른 파란 창)은 아니다", () => {
+    const img = shots.user_ingame_captcha_cyan_1356x750;
+    const v = { ...img, data: new Uint8ClampedArray(img.data) };
+    // 띠를 판 색(진한 파랑)으로 덮는다
+    for (let y = 250; y < 300; y++)
+      for (let x = 415; x < 620; x++) {
+        const i = (y * img.width + x) * 4;
+        [v.data[i], v.data[i + 1], v.data[i + 2]] = [44, 92, 150];
+      }
+    expect(blueOf(v)).toEqual([]);
   });
 });
 

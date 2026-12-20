@@ -88,7 +88,7 @@ export function drawOverlay(cv: HTMLCanvasElement, f: DebugFrame, boxes = true) 
   }
   for (const h of f.rune?.hits ?? [])
     box({ left: h.cx - 6, top: h.cy - 6, right: h.cx + 7, bottom: h.cy + 7 }, h.ok ? "#ff3bf5" : "rgba(255,255,255,0.6)", h.ok ? "룬" : "", h.ok ? [] : [2, 2]);
-  const LIE_LABEL: Record<string, string> = { COUNTDOWN_TEXT: "클릭형", TEXT_CAPTCHA: "한글 입력", SENTENCE: "문장", MUSHROOM: "비올레타", LD_WINDOW: "LIE DETECTOR" };
+  const LIE_LABEL: Record<string, string> = { COUNTDOWN_TEXT: "클릭형", TEXT_CAPTCHA: "한글 입력", BLUE_CAPTCHA: "한글 입력(파란 판)", SENTENCE: "문장", MUSHROOM: "비올레타", LD_WINDOW: "LIE DETECTOR" };
   for (const h of f.lie?.hits ?? [])
     box(h.box, h.ok ? "#ef4444" : "rgba(255,180,180,0.55)", h.ok ? `탐지기? ${LIE_LABEL[h.type] ?? h.type}` : "", h.ok ? [] : [3, 3]);
   const sb = L.anchors.statusBars;

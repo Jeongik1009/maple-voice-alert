@@ -123,6 +123,10 @@
     "user_sentence_select.png": { "type": "SENTENCE_SELECT", "lie_detector": true, "note": "올바른 문장 고르기(새 유형)", "verified": true },
     "user_transparent_shape.png": { "type": "TRANSPARENT_SHAPE", "lie_detector": true, "verified": true },
     "user_audio_keypad.png": { "type": "AUDIO_KEYPAD", "lie_detector": true, "note": "숫자 듣기(새 유형, LIE DETECTOR 창)", "verified": true },
-    "user_notice_ingame_1336x746.png": { "type": "NOTICE", "lie_detector": true, "note": "실제 게임 화면 전체. 오른쪽 아래 'N초 후 거짓말 탐지 미니게임이 시작됩니다' 안내 창", "verified": true }
+    "user_notice_ingame_1336x746.png": { "type": "NOTICE", "lie_detector": true, "note": "실제 게임 화면 전체. 오른쪽 아래 'N초 후 거짓말 탐지 미니게임이 시작됩니다' 안내 창", "verified": true },
+    "user_ingame_captcha_red_1365x760.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "실제 게임 화면 전체(2026-12-20, 알리지 못한 탐지기). 파란 판 한글 입력형, 빨간 바탕 글자 그림 띠, 초 46", "verified": true },
+    "user_ingame_captcha_cyan_1356x750.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "같은 탐지기, 한 번 틀린 뒤(세번 남았습니다). 하늘색 바탕 글자 그림 띠, 판 위치가 바뀜, 초 38", "verified": true },
+    "user_blue_captcha_red.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "위 실제 화면에서 판만 자름(반투명 판이라 뒤 게임 화면이 조금 비침)", "verified": true },
+    "user_blue_captcha_cyan.png": { "type": "BLUE_CAPTCHA", "lie_detector": true, "note": "위 실제 화면에서 판만 자름", "verified": true }
   }
 }

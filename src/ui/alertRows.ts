@@ -156,6 +156,7 @@ export function runeText(r: RuneStatus | null): { text: string; tone: Tone; titl
 const LIE_SHORT: Record<string, string> = {
   COUNTDOWN_TEXT: "클릭형",
   TEXT_CAPTCHA: "한글 입력형",
+  BLUE_CAPTCHA: "한글 입력형(파란 판)",
   SENTENCE: "문장 고르기",
   MUSHROOM: "비올레타 찾기",
   LD_WINDOW: "LIE DETECTOR 창",

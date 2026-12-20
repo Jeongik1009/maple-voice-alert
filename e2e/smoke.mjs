@@ -649,6 +649,23 @@ try {
     const dt = (await page.evaluate(() => performance.now())) - t0;
     check("탐지기가 사라지면 약 3초 뒤 알림 해제", !(await lieAlertOn()) && dt >= 2000 && dt <= 6500, `${(dt / 1000).toFixed(1)}초`);
   }
+  // 2026-12-20 실제 게임에서 못 알린 파란 판 한글 입력형: 사용자 화면 그대로 틀면 알린다
+  await page.evaluate(() => {
+    window.__played.length = 0;
+  });
+  await page.getByTestId("replay-files").setInputFiles([resolve(root, "fixtures/lie_detector/user_ingame_captcha_red_1365x760.png")]);
+  {
+    const t0 = await page.evaluate(() => performance.now());
+    await page.waitForFunction(() => window.__played.some((x) => x.src.includes("lie")), null, { timeout: 12000 }).catch(() => {});
+    const p = await page.evaluate(() => window.__played.filter((x) => x.src.includes("lie")).map((x) => x.at));
+    const dt = p.length ? (p[0] - t0) / 1000 : -1;
+    // 상태는 0.2초마다 오므로 소리보다 조금 늦게 바뀐다
+    await page.waitForFunction(() => window.__mva.store.get().status?.lie?.type === "BLUE_CAPTCHA", null, { timeout: 2000 }).catch(() => {});
+    const st = await page.evaluate(() => window.__mva.store.get().status?.lie);
+    check("실제 게임 화면의 파란 판 한글 입력형 → '거탐 떴어요'", dt > 0 && dt <= 9 && st?.type === "BLUE_CAPTCHA", `${dt.toFixed(1)}초 / ${JSON.stringify(st)}`);
+  }
+  await page.getByTestId("replay-files").setInputFiles([f04]);
+  await page.waitForFunction(() => !window.__mva.store.get().status?.alerts.some((a) => a.key === "lie"), null, { timeout: 12000 }).catch(() => {});
   {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "진단 리포트 받기" }).click()]);
     const zipPath = resolve(out, "diag_m4.zip");
@@ -659,7 +676,7 @@ try {
     const types = new Set(ll.map((e) => e.type));
     check(
       "진단 리포트에 탐지기 기록(후보·상태·알림)과 알림 순간 그림",
-      ["seen", "event", "alert"].every((t) => types.has(t)) && rep.alertShots.some((a) => a.text.startsWith("거짓말 탐지기 알림")),
+      ["seen", "event", "alert"].every((t) => types.has(t)) && rep.alertShots.some((a) => a.text.startsWith("거짓말 탐지기 알림")) && rep.alertShots.some((a) => a.text.startsWith("탐지기 후보")),
       `${[...types].join(",")} / 그림 ${rep.alertShots.filter((a) => a.text.includes("탐지기")).length}장`,
     );
   }

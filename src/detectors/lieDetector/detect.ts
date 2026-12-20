@@ -11,6 +11,8 @@ import type { Img, Rect } from "../../core/image";
  * 알려진 유형과 단서(fixture `lie_detector/`, 사용자 제공 그림 포함):
  * - COUNTDOWN_TEXT(2회·5회 클릭): 가운데 정렬된 노란 글줄 3줄 이상 + 그 위 가운데 노란 카운트다운(둘레에 다른 노란 것 없음)
  * - TEXT_CAPTCHA(한글 입력): 반듯한 하늘색 글자 상자(가로로 긴 직사각형) + 상자 전체에 흩어진 빨간 글자
+ * - BLUE_CAPTCHA(한글 입력, 파란 판. 2026-12 실제 게임): 진한 빨강 또는 하늘색으로 꽉 찬 글자 그림 띠 + 띠 둘레·위가 고른 파란 판
+ *   (+ 판 위 가운데 노란 초 숫자). 판이 반투명이라 뒤 스킬 효과에 노란 글줄은 자주 흐려지지만 판과 띠는 그대로다.
  * - SENTENCE(올바른 문장 고르기): 큰 파란 판 + 같은 폭의 밝은 상자 3개 이상이 세로로 쌓임
  * - MUSHROOM(비올레타 찾기): 짙은 청록 머리띠(가로 막대) + 그 아래 같은 크기 회색 버튼 4개가 한 줄
  * - LD_WINDOW(LIE DETECTOR 창):
@@ -28,7 +30,7 @@ export const THUMB_H = 5;
 /** 검사 해상도: 원래 화면의 1/2 */
 export const LD_SCALE = 2;
 
-export type LieType = "COUNTDOWN_TEXT" | "TEXT_CAPTCHA" | "SENTENCE" | "MUSHROOM" | "LD_WINDOW";
+export type LieType = "COUNTDOWN_TEXT" | "TEXT_CAPTCHA" | "BLUE_CAPTCHA" | "SENTENCE" | "MUSHROOM" | "LD_WINDOW";
 
 export interface LieCandidate {
   type: LieType;
@@ -132,6 +134,12 @@ const BEIGE: Pred = (h, s, v) => h >= 22 && h <= 52 && s >= 76 && s <= 235 && v 
 const PANEL_LIGHT: Pred = (_h, s, v) => s <= 31 && v >= 165;
 const BUTTON_BLUE: Pred = (h, s, v) => h >= 185 && h <= 205 && s >= 153 && v >= 140;
 const BAND_TEAL: Pred = (h, s, v) => h >= 180 && h <= 210 && s >= 140 && v >= 55 && v <= 230;
+/** 파란 판 한글 입력형의 글자 그림: 진한 빨강(바탕이나 글자) 또는 하늘색. 판의 파랑(색상 205~225)은 들지 않는다. */
+const CAPTCHA_INK: Pred = (h, s, v) => (s >= 50 && v >= 80 && (h <= 25 || h >= 325)) || (s >= 60 && v >= 170 && h >= 165 && h <= 205);
+/** 파란 판 한글 입력형의 판: 반투명이라 뒤 화면이 비쳐 색이 흔들리므로 PANEL_BLUE보다 넓게 본다(실측 색상 205~225, 채도 150~200) */
+const LD_BLUE: Pred = (h, s, v) => h >= 198 && h <= 235 && s >= 90 && v >= 70 && v <= 215;
+/** 파란 판 위의 옅은 노란 글씨(초 숫자). 판 색이 비쳐 채도가 낮다. */
+const SOFT_YELLOW: Pred = (h, s, v) => h >= 35 && h <= 70 && s >= 60 && v >= 140;
 
 // ---------- 연결 요소 ----------
 interface Comp {
@@ -422,6 +430,73 @@ function textCaptcha(sm: Small): SmallCand[] {
   return out;
 }
 
+/**
+ * 파란 판 한글 입력형: 빨강·하늘색으로 꽉 찬 가로 띠(글자 그림)를 먼저 찾고, 그 둘레가 고른 파란 판인지 본다.
+ * 실제 화면(1366×768 게임)에서 판 약 238×220, 띠 약 196×45, 띠는 판 아래쪽, 판 위 가운데에 노란 초 숫자.
+ */
+function blueCaptcha(sm: Small): SmallCand[] {
+  const { w, h } = sm;
+  const K = makeMask(sm, CAPTCHA_INK);
+  const P = makeMask(sm, LD_BLUE);
+  const out: SmallCand[] = [];
+  for (const c of components(dilateX(K, w, h, 2), w, h, 120)) {
+    if (cw(c) < 40) continue;
+    const b = solidCore(K, w, c, 0.4);
+    if (!b) continue;
+    const sw = b.right - b.left;
+    const sh = b.bottom - b.top;
+    if (sw < 40 || sh < 8 || sw / sh < 2.5 || sw / sh > 9) continue;
+    const ink = ratioIn(K, w, b);
+    if (ink < 0.55) continue;
+    const m = Math.max(3, Math.round(0.08 * sw));
+    // 띠 양옆 여백과 띠 위쪽(안내 글줄이 있는 곳)이 파란 판.
+    // 실측: 진짜 판 80~95%, 탐지기가 아닌 실제 게임 화면(진단 프레임·알림 그림 178장)은 옆 5%·위 12% 이하
+    const left = ratioIn(P, w, { left: b.left - m, right: b.left - 1, top: b.top, bottom: b.bottom });
+    const right = ratioIn(P, w, { left: b.right + 1, right: b.right + m, top: b.top, bottom: b.bottom });
+    const above = ratioIn(P, w, { left: b.left - m, right: b.right + m, top: b.top - Math.round(0.55 * sw), bottom: b.top - 2 });
+    const clues = ["빨강·하늘색 글자 그림"];
+    const panel = Math.min(left, right) >= 0.4 && above >= 0.35;
+    if (panel) clues.push("파란 판");
+    // 초 숫자: 띠 위 판의 위쪽, 가운데 옅은 노란 덩어리
+    let digits: Rect | undefined;
+    const mid = (b.left + b.right) / 2;
+    const win = { left: mid - 0.2 * sw, right: mid + 0.2 * sw, top: b.top - Math.round(0.95 * sw), bottom: b.top - Math.round(0.4 * sw) };
+    const Y = makeMask(sm, SOFT_YELLOW);
+    const wl = Math.max(0, Math.floor(win.left));
+    const wt = Math.max(0, Math.floor(win.top));
+    const wr = Math.min(w, Math.ceil(win.right));
+    const wb = Math.min(h, Math.ceil(win.bottom));
+    if (panel && wr > wl && wb > wt) {
+      // 창 안의 노란 칸을 감싸는 상자
+      let l = wr, t = wb, r = -1, bt = -1, n = 0;
+      for (let y = wt; y < wb; y++)
+        for (let x = wl; x < wr; x++)
+          if (Y[y * w + x]) {
+            n++;
+            if (x < l) l = x;
+            if (x > r) r = x;
+            if (y < t) t = y;
+            if (y > bt) bt = y;
+          }
+      const dh = bt - t + 1;
+      const dw = r - l + 1;
+      if (n >= 12 && dh >= 0.04 * sw && dh <= 0.2 * sw && dw <= 0.3 * sw && Math.abs((l + r) / 2 - mid) <= 0.1 * sw) {
+        clues.push("노란 초 숫자");
+        digits = { left: l, top: t, right: r + 1, bottom: bt + 1 };
+      }
+    }
+    const ok = panel;
+    out.push({
+      type: "BLUE_CAPTCHA",
+      box: { left: b.left - m, right: b.right + m, top: digits?.top ?? b.top - Math.round(0.55 * sw), bottom: b.bottom },
+      clues,
+      ok,
+      reason: ok ? undefined : `띠 옆 파랑 ${Math.round(Math.min(left, right) * 100)}% 위 ${Math.round(above * 100)}%`,
+    });
+  }
+  return out;
+}
+
 /** 문장 고르기: 같은 폭 밝은 상자 3개 이상이 세로로 쌓임 + 상자들 둘레(좌우 여백·상자 사이)가 파란 판 */
 function sentence(sm: Small): SmallCand[] {
   const { w, h } = sm;
@@ -604,7 +679,7 @@ function ldWindow(sm: Small): SmallCand[] {
 export function findLieDetector(img: Img, area: Rect, scale: 1 | 2 = LD_SCALE): LieCandidate[] {
   const sm = shrink(img, area, scale);
   if (sm.w < 40 || sm.h < 40) return [];
-  const all = [...countdownText(sm), ...textCaptcha(sm), ...sentence(sm), ...mushroom(sm), ...ldWindow(sm)];
+  const all = [...countdownText(sm), ...textCaptcha(sm), ...blueCaptcha(sm), ...sentence(sm), ...mushroom(sm), ...ldWindow(sm)];
   const f = scale;
   return all.map((c) => {
     const out: LieCandidate = {

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { FakeClock } from "../src/core/clock";
-import { LieMachine, CONFIRM_HITS, GONE_AFTER_MS, SAME_DIGITS, similarity } from "../src/detectors/lieDetector/lieMachine";
+import { LieMachine, CONFIRM_HITS, GONE_AFTER_MS, MISS_TOLERANCE, SAME_DIGITS, similarity } from "../src/detectors/lieDetector/lieMachine";
 import type { LieCandidate } from "../src/detectors/lieDetector/detect";
 
 const box = (x = 500, y = 300) => ({ left: x, top: y, right: x + 300, bottom: y + 250 });
@@ -33,14 +33,32 @@ describe("LieMachine", () => {
     expect(r.events.some((e) => e.type === "appeared")).toBe(true);
   });
 
-  test("중간에 한 번 끊기면 처음부터 다시 센다", () => {
+  test("사이에 한 번 놓친 검사는 봐준다(2026-12-20 실제 탐지기: 보임·놓침·보임·보임)", () => {
+    const { tick } = setup();
+    expect(MISS_TOLERANCE).toBe(1);
+    tick([win()]);
+    tick([]);
+    expect(tick([win()]).alert).toBeNull();
+    expect(tick([win()]).alert).toBe("raise");
+  });
+
+  test("두 번 연달아 놓치면 처음부터 다시 센다", () => {
     const { tick } = setup();
     tick([win()]);
     tick([win()]);
     tick([]);
+    tick([]);
     expect(tick([win()]).alert).toBeNull();
     expect(tick([win()]).alert).toBeNull();
     expect(tick([win()]).alert).toBe("raise");
+  });
+
+  test("실제 기록 재현: 카운트다운형이 보임·놓침·보임·보임(숫자 바뀜)이면 알린다", () => {
+    const { tick } = setup();
+    tick([cd(0)]);
+    tick([]);
+    tick([cd(2)]);
+    expect(tick([cd(3)]).alert).toBe("raise");
   });
 
   test("매번 다른 곳에 뜨면(상자가 안 겹침) 연속으로 치지 않는다", () => {
