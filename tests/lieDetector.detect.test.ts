@@ -229,6 +229,26 @@ describe("거짓말 탐지기 감지: 오탐 금지", () => {
       expect(all.filter((c) => c.ok)).toEqual([]);
     });
 
+  // 2026-12-24 진단: 이벤트 진행 글("레벨 범위 몬스터 (챌린저스 …) 2066 / 40000" 5줄)과 그 위 노란 배경 조각을 클릭형으로 잘못 알림.
+  // neg_sky_box: 발판과 나무 사이 하늘 + 빨간 MISS·복숭아를 한글 입력형 후보로 봄(알림까지는 안 감).
+  // Worker가 보는 1/2 그림(512폭)의 위쪽만. scale 1로 검사.
+  for (const f of ["neg_event_progress_a_512x90", "neg_event_progress_b_512x90", "neg_sky_box_512x130"])
+    test(`실제 오탐 화면 ${f} → 없음`, async () => {
+      const img = await loadFixture(`lie_detector/${f}.png`);
+      expect(findLieDetector(img, imgRect(img), 1).filter((c) => c.ok)).toEqual([]);
+    });
+
+  test("한글 입력형은 반투명하게 다른 화면이 5% 비쳐도, 1px 어긋나도 찾는다", () => {
+    for (const n of ["wiki_text_captcha", "user_text_captcha"] as const)
+      for (const k of KEYS)
+        for (const d of [0, 1]) {
+          const bg = full[k];
+          const img = paste(bg, lie[n], 500 + d, 250 + d);
+          for (let i = 0; i < img.data.length; i++) img.data[i] = Math.round(img.data[i] * 0.95 + bg.data[i] * 0.05);
+          expect(okOf(img).map((h) => h.type), `${n} ${k} ${d}`).toContain("TEXT_CAPTCHA");
+        }
+  });
+
   test("파란 판이 화면 위로 잘려 띠 위쪽이 안 보이면 아니다", () => {
     const fg = lie.user_blue_captcha_red;
     const bg = full.f01;

@@ -269,13 +269,19 @@ function runsIn(m: Uint8Array, w: number, r: Rect): number {
   return runs;
 }
 
+/**
+ * 탐지기 글줄 한 줄의 길이 ÷ 높이 상한. 탐지기 안내는 한 줄이 짧다("거짓말 탐지기가"): 클릭형 5.8~11.4, 파란 판 안내 글 14.6 이하.
+ * 화면 위쪽 이벤트 진행 글("레벨 범위 몬스터 (챌린저스 …) 2066 / 40000")은 29~38(2026-12-24 오탐).
+ */
+const MAX_LINE_ASPECT = 20;
+
 /** 2회·5회 클릭: 가운데 정렬된 노란 글줄 3줄 이상 + 그 위 가운데 노란 카운트다운(작은 덩어리, 둘레에 다른 노란 것 없음) */
 function countdownText(sm: Small): SmallCand[] {
   const { w, h } = sm;
   const Y = makeMask(sm, YELLOW);
   const D = dilateX(Y, w, h, 8);
   const lineBlobs = components(D, w, h, 40)
-    .filter((c) => ch(c) >= 4 && ch(c) <= 32 && cw(c) >= 4 * ch(c))
+    .filter((c) => ch(c) >= 4 && ch(c) <= 32 && cw(c) >= 4 * ch(c) && cw(c) <= MAX_LINE_ASPECT * ch(c))
     .map((c) => ({ c, ink: ratioIn(Y, w, c), runs: runsIn(Y, w, c) }))
     .filter((x) => x.ink >= 0.12 && x.ink <= 0.65 && x.runs >= 5)
     .map((x) => x.c)
@@ -410,7 +416,15 @@ function textCaptcha(sm: Small): SmallCand[] {
       ratioIn(C, w, { left: b.right, right: b.right + t, top: b.top, bottom: b.bottom }),
     ].sort((p, q) => q - p);
     const ring = sides[1];
-    if (inside >= 0.5 && ring <= 0.25) clues.push("반듯한 하늘색 글자 상자");
+    // 네 변의 맨 가장자리 2칸이 또렷하게 차 있는 변의 수. 진짜 상자는 네 변 모두 0.66~0.95,
+    // 발판·나무 사이로 보이는 하늘은 가장자리가 들쭉날쭉해 0.6을 넘는 변이 많아야 하나다(2026-12-24 진단).
+    const edges = [
+      { ...b, bottom: b.top + 2 },
+      { ...b, top: b.bottom - 2 },
+      { ...b, right: b.left + 2 },
+      { ...b, left: b.right - 2 },
+    ].filter((q) => ratioIn(C, w, q) + ratioIn(R, w, q) >= 0.6).length;
+    if (inside >= 0.5 && ring <= 0.25 && edges >= 3) clues.push("반듯한 하늘색 글자 상자");
     // 빨간 글자: 상자를 다섯 칸으로 나눠 네 칸 이상에 있음
     let parts = 0;
     for (let k = 0; k < 5; k++) {
@@ -424,7 +438,7 @@ function textCaptcha(sm: Small): SmallCand[] {
       box: b,
       clues,
       ok,
-      reason: ok ? undefined : `상자 안 ${Math.round(inside * 100)}% 둘레 ${Math.round(ring * 100)}% 빨간 칸 ${parts}`,
+      reason: ok ? undefined : `상자 안 ${Math.round(inside * 100)}% 둘레 ${Math.round(ring * 100)}% 또렷한 변 ${edges} 빨간 칸 ${parts}`,
     });
   }
   return out;
