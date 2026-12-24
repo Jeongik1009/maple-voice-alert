@@ -357,6 +357,7 @@ body.pip-body { background: var(--surface); }
 .pip[class*="tone-p"] .hero-word { font-size: calc(24px * var(--scale)); }
 .mini-alert { font-size: calc(13px * var(--scale)); font-weight: 700; padding: 6px 10px; border-radius: 8px; border-left: 4px solid; background: var(--surface); }
 .mini-alert.p0 { border-color: var(--p0); } .mini-alert.p1 { border-color: var(--p1); }
+.mini-alert.ending { border-color: var(--accent); } .mini-alert.ending b { float: right; color: var(--accent); }
 .mini-alert.p2 { border-color: var(--p2); } .mini-alert.p3 { border-color: var(--p3); }
 .tiles { display: flex; flex-direction: column; gap: 5px; }
 .tile {

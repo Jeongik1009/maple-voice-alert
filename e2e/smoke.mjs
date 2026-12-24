@@ -266,6 +266,23 @@ try {
   await page.waitForTimeout(2500);
   await page.getByTestId("overlay").screenshot({ path: resolve(out, "overlay_buffbar.png") });
   await pip.screenshot({ path: resolve(out, "pip_buffs.png") });
+  {
+    // 야누스는 지금 재설치(큰 칸), 쿠폰은 알림 기준 320초 안이라 아래 한 줄로 남은 시간
+    const word = await pip.locator(".hero-word").textContent().catch(() => "");
+    const lines = await pip.getByTestId("pip-ending").allTextContents();
+    check("알림이 울린 버프는 큰 칸을 야누스가 쓰는 동안 아래 줄에 남은 시간", word === "지금 재설치" && lines.length === 1 && /쿠폰.*5:\d\d$/.test(lines[0]), `${word} / ${lines.join(",")}`);
+    // 야누스 기준을 10초로 돌리면 울린 쿠폰이 큰 칸으로, 쿠폰 기준을 줄이면 스킬로 돌아간다
+    const hero = () => pip.locator(".hero-label").textContent();
+    await page.evaluate(() => window.__mva.updateSettings({ janusLeadSec: 10 }));
+    await pip.waitForFunction(() => /쿠폰/.test(document.querySelector(".hero-label")?.textContent ?? ""), null, { timeout: 2000 }).catch(() => {});
+    const a = await hero();
+    await pip.screenshot({ path: resolve(out, "pip_buff_ending.png") });
+    await page.evaluate(() => window.__mva.updateSettings({ couponLeadSec: 30 }));
+    await pip.waitForFunction(() => !/쿠폰/.test(document.querySelector(".hero-label")?.textContent ?? ""), null, { timeout: 2000 }).catch(() => {});
+    const b = await hero();
+    check("상태창 가운데: 알림 기준 안이면 쿠폰, 아니면 스킬 재설치까지", a.includes("쿠폰") && b === "에르다 파운틴" && (await pip.getByTestId("pip-ending").count()) === 0, `${a} → ${b}`);
+    await page.evaluate(() => window.__mva.updateSettings({ janusLeadSec: 90, couponLeadSec: 320 }));
+  }
   // 02(6초) → 03(6초)까지만 본다. 03 → 02로 되돌아가면 값이 늘어 '갱신'이 되므로 그 전에 센다.
   await page.waitForTimeout(Math.max(0, 11000 - (Date.now() - m1Start)));
   const said = await spoken();

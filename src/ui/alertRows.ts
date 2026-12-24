@@ -1,6 +1,6 @@
 import type { AlertKind, NumericKey, Settings } from "../storage/settings";
 import type { BuffStatus, HuntStatus, LieStatus, RuneStatus, StatusSnapshot } from "../worker/protocol";
-import { KIND_OF } from "../detectors/buffbar/buffAlerts";
+import { KIND_OF, isSkill, leadSec } from "../detectors/buffbar/buffAlerts";
 import { BUFF_CLASSES, CLASS_NAME, type BuffClass } from "../detectors/buffbar/matcher";
 
 /** 알림 표 한 줄: 무엇을, 어떤 설정값으로 알리는지. */
@@ -101,6 +101,18 @@ export function timerText(kind: AlertKind, status: StatusSnapshot | null, settin
   const bs = buffsOf(kind, status);
   if (bs.length === 0) return "--";
   return bs.map((b) => fmtRecast(b, settings)).join(" · ");
+}
+
+/**
+ * 지금 "곧 종료" 알림 구간에 있는 버프(쿠폰·비약), 먼저 끝나는 순. 음성 알림(BuffAlerter)과 같은 기준이다:
+ * 알림 기준(초 전)에 든 버프가 있으면, 그 버프와 묶어 말하는 것(clusterWindowSec 안에 끝나는 것)까지. 없으면 빈 배열.
+ */
+export function endingBuffs(status: StatusSnapshot | null, settings: Settings): BuffStatus[] {
+  const buffs = (status?.buffs ?? [])
+    .filter((b) => !isSkill(b.cls) && b.precision === "second" && b.remainingSec > 0)
+    .sort((a, b) => a.remainingSec - b.remainingSec);
+  const first = buffs.find((b) => b.remainingSec <= leadSec(b.cls, settings));
+  return first ? buffs.filter((b) => b.remainingSec - first.remainingSec <= settings.clusterWindowSec) : [];
 }
 
 const SHORT: Record<BuffClass, string> = {

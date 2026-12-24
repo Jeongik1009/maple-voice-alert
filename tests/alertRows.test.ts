@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { fmtRecast, fmtRemain, remainText, rowStatus, timerText } from "../src/ui/alertRows";
+import { endingBuffs, fmtRecast, fmtRemain, remainText, rowStatus, timerText } from "../src/ui/alertRows";
 import { heroOf } from "../src/ui/StatusView";
 import { DEFAULT_SETTINGS } from "../src/storage/settings";
 import type { StatusSnapshot } from "../src/worker/protocol";
@@ -50,6 +50,40 @@ describe("스킬 재설치까지 표시(남은 지속시간 − 알림 기준)",
     expect(heroOf(st([fountain, janus(20)])).num).toBe("6");
     const now = heroOf(st([janus(10)]));
     expect([now.word, now.label]).toEqual(["지금 재설치", "솔 야누스"]);
+  });
+
+  describe("버프는 알림이 울리는 때부터만 상태창 가운데에(2026-12-24 사용자 요청)", () => {
+    const B = { ...DEFAULT_SETTINGS, janusLeadSec: 7, couponLeadSec: 10, potionLeadSec: 10, clusterWindowSec: 10 };
+    const buff = (cls: string, sec: number, precision = "second") => ({ cls, remainingSec: sec, precision, visible: true });
+    const coupon = (sec: number) => buff("EXP_COUPON_3X", sec);
+    const small = (sec: number) => buff("SMALL_WEALTH_POTION", sec);
+    const run = (buffs: unknown[], alerts: unknown[] = []) => ({ sessionOn: true, settings: B, status: status({ session: "running", alerts, buffs } as never) });
+    const ending = (buffs: unknown[]) => endingBuffs(run(buffs).status, B).map((b) => b.cls);
+
+    it("쿠폰 45초·야누스 89초 → 야누스 재설치까지", () => {
+      const h = heroOf(run([coupon(45), janus(89)]));
+      expect([h.label, h.num, h.unit, h.caption]).toEqual(["솔 야누스", "1:22", "", "재설치까지"]);
+      expect(heroOf(run([coupon(10.1), janus(89)])).label).toBe("솔 야누스");
+    });
+    it("알림 기준 10초부터 버프 남은 초, 끝나면 다시 야누스", () => {
+      const h = heroOf(run([coupon(10), janus(89)]));
+      expect([h.label, h.num, h.unit, h.caption]).toEqual(["경험치 3배 쿠폰", "10", "초", "뒤에 꺼집니다"]);
+      // 야누스 재설치까지(3초)가 더 짧아도 울린 버프를 보여 준다
+      expect(heroOf(run([coupon(8), janus(10)])).label).toBe("경험치 3배 쿠폰");
+      expect(heroOf(run([janus(79)])).label).toBe("솔 야누스");
+    });
+    it("야누스를 지금 재설치해야 하면 그게 먼저", () => {
+      const h = heroOf(run([coupon(8), janus(6)]));
+      expect([h.label, h.word]).toEqual(["솔 야누스", "지금 재설치"]);
+    });
+    it("스킬이 없어도 알림 전 버프는 가운데에 띄우지 않는다", () => {
+      expect(heroOf(run([coupon(45)])).word).toBe("감시 중");
+    });
+    it("음성으로 묶어 말한 버프를 같이 돌려준다(진단 21:07: 소형 9.9초·쿠폰 10.9초)", () => {
+      expect(ending([coupon(10.9), small(9.9), buff("WEALTH_POTION", 3540, "minute"), janus(18.5)])).toEqual(["SMALL_WEALTH_POTION", "EXP_COUPON_3X"]);
+      expect(ending([small(9.9), coupon(45)])).toEqual(["SMALL_WEALTH_POTION"]);
+      expect(ending([small(12), coupon(11)])).toEqual([]);
+    });
   });
 });
 

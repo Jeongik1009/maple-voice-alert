@@ -1,7 +1,7 @@
 import type { Controller, UiState } from "./controller";
 import { useStore } from "./store";
 import type { BuffStatus, StatusSnapshot } from "../worker/protocol";
-import { READY, buffsOf, fmtRecast, fmtRemain, huntText, recastSec, runeText, timerText } from "./alertRows";
+import { READY, buffsOf, endingBuffs, fmtRecast, fmtRemain, huntText, recastSec, runeText, timerText } from "./alertRows";
 import { CLASS_NAME } from "../detectors/buffbar/matcher";
 import { Icon } from "./icons";
 
@@ -35,7 +35,7 @@ const PRIORITY_LABEL = ["긴급", "확인 필요", "알림", "알림"];
 
 /**
  * 상태창 가운데 큰 칸. 지금 가장 중요한 것 하나만 크게 보여 준다.
- * 활성 알림 > (M1부터) 가장 가까운 스킬·버프 남은 초 > 알리미 상태.
+ * 활성 알림 > 지금 재설치할 스킬 > 알림이 울린(곧 끝나는) 버프의 남은 초 > 재설치가 가장 가까운 스킬 > 알리미 상태.
  */
 export interface Hero {
   tone: "idle" | "ok" | "warn" | "p0" | "p1" | "p2" | "p3";
@@ -45,6 +45,8 @@ export interface Hero {
   unit?: string;
   word?: string;
   caption: string;
+  /** 큰 칸에 띄운 스킬·버프(아래 줄에 또 쓰지 않으려고) */
+  cls?: BuffStatus["cls"];
 }
 
 export function heroOf(st: Pick<UiState, "sessionOn" | "status" | "settings">): Hero {
@@ -59,18 +61,26 @@ export function heroOf(st: Pick<UiState, "sessionOn" | "status" | "settings">): 
   }
   if (!st.sessionOn) return { tone: "idle", label: "알리미", word: "정지", caption: "메인 화면에서 사냥 시작을 누르세요" };
   if (st.status?.session !== "running") return { tone: "warn", label: "알리미", word: "대기 중", caption: "게임 화면을 확인하고 있습니다" };
-  // 경고가 없으면 다음에 할 일: 재설치 시점이 가장 가까운 스킬, 또는 가장 빨리 끝나는 초 단위 버프.
-  // 스킬은 "재설치까지"(남은 지속시간 − 알림 기준), 버프는 남은 시간을 보여 준다.
-  const due = (b: BuffStatus) => recastSec(b, st.settings) ?? b.remainingSec;
-  const next = (st.status.buffs ?? [])
-    .filter((b) => b.precision === "second" && b.remainingSec > 0)
-    .sort((a, b) => due(a) - due(b))[0];
+  // 스킬은 늘 "재설치까지"(남은 지속시간 − 알림 기준)를 보여 준다. 버프는 알림이 울리는 때(알림 기준 안)부터만 띄운다:
+  // 그 전부터 띄우면 야누스 시간을 가린다(2026-12-24 사용자 요청).
+  const skill = (st.status.buffs ?? [])
+    .filter((b) => recastSec(b, st.settings) !== null && b.precision === "second" && b.remainingSec > 0)
+    .sort((a, b) => recastSec(a, st.settings)! - recastSec(b, st.settings)!)[0];
+  if (skill && fmtRecast(skill, st.settings) === "지금")
+    return { tone: "ok", label: CLASS_NAME[skill.cls], word: "지금 재설치", caption: "다시 설치할 때입니다", cls: skill.cls };
+  const ending = endingBuffs(st.status, st.settings)[0];
+  const next = ending ?? skill;
   if (next) {
-    const recast = recastSec(next, st.settings) !== null;
     const txt = fmtRecast(next, st.settings);
-    if (txt === "지금") return { tone: "ok", label: CLASS_NAME[next.cls], word: "지금 재설치", caption: "다시 설치할 때입니다" };
     const short = txt.endsWith("초");
-    return { tone: "ok", label: CLASS_NAME[next.cls], num: short ? txt.slice(0, -1) : txt, unit: short ? "초" : "", caption: recast ? "재설치까지" : "남은 시간" };
+    return {
+      tone: "ok",
+      label: CLASS_NAME[next.cls],
+      num: short ? txt.slice(0, -1) : txt,
+      unit: short ? "초" : "",
+      caption: ending ? "뒤에 꺼집니다" : "재설치까지",
+      cls: next.cls,
+    };
   }
   return { tone: "ok", label: "알리미", word: "감시 중", caption: "알림이 생기면 여기에 크게 표시합니다" };
 }
@@ -90,6 +100,8 @@ export function StatusView({ c }: { c: Controller }) {
   const s = st.status;
   const hero = heroOf(st);
   const rest = visibleAlerts(s).slice(1);
+  // 알림이 울린 버프가 여럿이거나 큰 칸을 다른 것이 쓰고 있으면 한 줄로 남은 초를 보여 준다
+  const ending = st.sessionOn && s?.session === "running" ? endingBuffs(s, st.settings).filter((b) => b.cls !== hero.cls) : [];
   const muted = !!s && s.mutedForMs > 0;
   const en = st.settings.enabled;
   const pending = (k: keyof typeof READY) => (READY[k] ? "—" : "준비 중");
@@ -131,6 +143,11 @@ export function StatusView({ c }: { c: Controller }) {
       {rest.map((a) => (
         <div key={a.key} class={`mini-alert p${a.priority}`}>
           {a.text}
+        </div>
+      ))}
+      {ending.map((b) => (
+        <div key={b.cls} class="mini-alert ending" data-testid="pip-ending">
+          {CLASS_NAME[b.cls]} <b>{fmtRemain(b)}</b>
         </div>
       ))}
 
