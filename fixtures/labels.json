@@ -108,6 +108,10 @@
     "reference/": { "note": "사용자가 보낸 확대 아이콘 6종(파일 이름 = 분류). 실제 비교 견본으로 쓰지 말고 등록 화면 안내 그림으로만 사용", "verified": true },
     "exp_coupon_4x_zoomed.png": { "class": "EXP_COUPON_4X", "note": "확대 이미지(오른쪽 위 x4 표시)", "verified": true }
   },
+  "buffs": {
+    "minutes_104_200x40.png": { "minutes": ["14", "104", "14", "14", "14", "14"], "verified": true },
+    "minutes_102_200x40.png": { "minutes": ["12", "102", "12", "12", "12", "12"], "verified": true }
+  },
   "lie_detector": {
     "_note": "위키 크롭. 아래 남색 캡션 띠는 게임 화면이 아니므로 잘라내고 사용. 실제 원본은 '의심 프레임 저장'으로 수집 예정.",
     "wiki_text_captcha.png": { "type": "TEXT_CAPTCHA", "lie_detector": true },
@@ -134,6 +138,7 @@
     "neg_event_progress_b_512x90.png": { "type": "NONE", "lie_detector": false, "note": "같은 글(20:14:27, 후보까지만)", "verified": true },
     "neg_sky_box_512x130.png": { "type": "NONE", "lie_detector": false, "note": "실제 후보 오인(2026-12-24 진단 20:17:41, 알림까지는 안 감). 1/2 그림의 위쪽 130줄. 하늘 + 빨간 MISS·복숭아를 한글 입력형 후보로 봄", "verified": true },
     "neg_blue_glow_a_125x90.png": { "type": "NONE", "lie_detector": false, "note": "실제 오탐(2026-12-26 진단 12:35:34). 1/2 그림에서 후보 둘레만. 파란 벽 앞 하늘색 스킬 빛을 파란 판 한글 입력형으로 잘못 알림", "verified": true },
-    "neg_blue_glow_b_110x85.png": { "type": "NONE", "lie_detector": false, "note": "같은 맵(12:26:34, 후보까지만). 몬스터 둘레 하늘색 빛", "verified": true }
+    "neg_blue_glow_b_110x85.png": { "type": "NONE", "lie_detector": false, "note": "같은 맵(12:26:34, 후보까지만). 몬스터 둘레 하늘색 빛", "verified": true },
+    "neg_blue_glow_c_110x85.png": { "type": "NONE", "lie_detector": false, "note": "실제 오탐(2026-12-26 진단 12:54:52, 최하층 통로 5). 몬스터 둘레 하늘색 빛", "verified": true }
   }
 }

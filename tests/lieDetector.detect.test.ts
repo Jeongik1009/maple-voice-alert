@@ -231,7 +231,7 @@ describe("거짓말 탐지기 감지: 오탐 금지", () => {
 
   // 2026-12-26 진단: 아르테리아 '최하층 통로 6'의 파란 벽 앞에서 몬스터·검 둘레의 하늘색 빛을 파란 판 한글 입력형으로 잘못 알림.
   // 1/2 그림에서 후보 둘레만(이름표 없는 부분). scale 1로 검사.
-  for (const f of ["neg_blue_glow_a_125x90", "neg_blue_glow_b_110x85"])
+  for (const f of ["neg_blue_glow_a_125x90", "neg_blue_glow_b_110x85", "neg_blue_glow_c_110x85"])
     test(`실제 오탐 화면 ${f} → 없음`, async () => {
       const img = await loadFixture(`lie_detector/${f}.png`);
       expect(findLieDetector(img, imgRect(img), 1).filter((c) => c.ok)).toEqual([]);

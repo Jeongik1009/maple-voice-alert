@@ -117,6 +117,12 @@ export function StatusView({ c }: { c: Controller }) {
       {st.flash > 0 && <div key={st.flash} class="pip-flash" data-testid="pip-flash" aria-hidden="true" />}
       <div class="pip-top">
         <span class="eyebrow">사냥 알리미</span>
+        {/* 사냥 중에는 앱 탭을 보지 않으므로 상태창에도 알린다(옛 버전으로 계속 돌던 진단, 2026-12-26) */}
+        {st.updateAvailable && (
+          <span class="pip-update" data-testid="pip-update" title="사냥을 정지한 뒤 앱 탭을 새로고침하면 적용됩니다">
+            새 버전 있음
+          </span>
+        )}
         {muted && (
           <span class="pip-muted">
             <Icon name="mute" size={14} /> {fmtMs(s.mutedForMs)}

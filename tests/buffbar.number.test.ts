@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { findCells, cellInner, type Cell } from "../src/detectors/buffbar/parser";
 import { readCenter, readMinutes, readCell, readingSec } from "../src/detectors/buffbar/number";
 import { loadWithBuffRoi, CELL_TRUTH, LABEL_NAME, type FixtureKey } from "./helpers/buffbar";
-import { fixturePath } from "./helpers/loadPng";
+import { fixturePath, loadFixture } from "./helpers/loadPng";
 import type { Img } from "../src/core/image";
 
 const labels = JSON.parse(readFileSync(fixturePath("labels.json"), "utf8"));
@@ -50,4 +50,13 @@ describe("NumberRecognizer: 남은 시간 읽기", () => {
       }
     }
   });
+});
+
+describe("세 자리 분(2026-12-26 진단: 2시간 비약의 104분을 10분으로 읽음)", () => {
+  for (const [f, want] of Object.entries(labels.buffs as Record<string, { minutes: string[] }>))
+    it(f, async () => {
+      const img = await loadFixture(`buffs/${f}`);
+      const cells = findCells(img, { left: 0, top: 0, right: img.width, bottom: img.height });
+      expect(cells.map((c) => readCell(cellInner(img, c))?.text ?? null)).toEqual(want.minutes);
+    });
 });

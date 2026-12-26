@@ -710,6 +710,10 @@ try {
     await page.evaluate(() => window.__mva.checkUpdate());
     await page.waitForTimeout(300);
     const after = await page.getByTestId("update-banner").count();
+    // 사냥 중에는 상태창만 보므로 거기에도 표시(같은 화면을 그리는 상태창 문서에서 확인)
+    const pips = await Promise.all(ctx.pages().map((p) => p.getByTestId("pip-update").count().catch(() => 0)));
+    const inPip = await page.evaluate(() => window.__mva.pipWindow?.document.querySelectorAll('[data-testid="pip-update"]').length ?? -1);
+    check("상태창에도 '새 버전 있음' 표시", Math.max(inPip, ...pips) === 1, `상태창 ${inPip}`);
     await page.unroute(pageUrl);
     check("새 버전이 배포되면 '새 버전이 나왔습니다' 안내(같은 버전이면 없음)", before === 0 && after === 1, `전 ${before} / 후 ${after}`);
   }

@@ -28,6 +28,12 @@ export const BANDS: Record<FontKind, Band> = {
   white: { top: 20, height: 8, left: 0, width: 16 },
 };
 
+/**
+ * 세 자리 분(100~120)의 흰 숫자 구역. 100~109는 셋째 숫자가 16열을 넘어가 "104"가 "10"으로 잘려 읽혔다
+ * (2026-12-26 진단: 2시간 비약). 오른쪽 아래 중첩 수와 섞이지 않게 세 자리로 읽힐 때만 쓴다.
+ */
+const WIDE_WHITE: Band = { ...BANDS.white, width: 21 };
+
 /** 글자 하나의 견본: 채움 확률(0~1)과 "여기는 검은 외곽선/구멍" 확률. h×w, 줄 우선. */
 export interface Glyph {
   w: number;
@@ -66,8 +72,7 @@ const isDark = (img: Img, x: number, y: number) => {
   return img.data[i + 3] !== 0 && Math.max(img.data[i], img.data[i + 1], img.data[i + 2]) <= 80;
 };
 
-export function bandMaps(inner: Img, kind: FontKind): BandMaps {
-  const B = BANDS[kind];
+export function bandMaps(inner: Img, kind: FontKind, B: Band = BANDS[kind]): BandMaps {
   const f = new Float32Array(B.width * B.height);
   const d = new Float32Array(B.width * B.height);
   let peak = 0;
@@ -202,9 +207,10 @@ export function readCenter(inner: Img): Reading | null {
   return null;
 }
 
-/** 왼쪽 아래 흰 숫자(분). 10분 이상에서만 나오므로 10 미만은 버린다. */
+/** 왼쪽 아래 흰 숫자(분). 10분 이상에서만 나오므로 10 미만은 버린다. 세 자리(100 이상)를 먼저 본다. */
 export function readMinutes(inner: Img): Reading | null {
-  const t = accept(bandMaps(inner, "white"), "white");
+  const wide = accept(bandMaps(inner, "white", WIDE_WHITE), "white");
+  const t = wide && /^1\d{2}$/.test(wide) ? wide : accept(bandMaps(inner, "white"), "white");
   if (!t || !/^\d{2,3}$/.test(t)) return null;
   const min = Number(t);
   return min >= 10 ? { min, precision: "minute", text: t } : null;
