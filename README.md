@@ -125,6 +125,12 @@ npm run e2e        # 빌드 후 재생 모드 E2E 점검 (Playwright, Chromium �
 APP_URL=https://jeongik1009.github.io/maple-voice-alert/ node e2e/smoke.mjs   # 배포된 사이트 점검
 ```
 
+### 오작동 진단서를 받았을 때
+
+1. `node tools/diag-report.mjs <진단.zip>`으로 거짓말 탐지기만이 아니라 스킬·버프, 룬·미니맵, 사냥 멈춤, 화면 이상 기록을 모두 훑는다(끝났는데 알림이 없던 버프도 찾아 준다).
+2. 잘못 본 그림에서 진짜와 갈라지는 수치를 재고, 진짜 탐지기 그림에 다른 화면을 비치게 섞어도 전만큼 찾는지 옛 코드와 비교한다.
+3. 잘못 본 부분만 잘라(캐릭터 이름·채팅 제외) `fixtures/lie_detector/neg_*.png`로 넣고, 옛 코드에서 실패하고 새 코드에서 통과하는 테스트를 추가한다.
+
 - 요구사항: [SPEC.md](SPEC.md), 작업 규칙: [CLAUDE.md](CLAUDE.md), 테스트 이미지: [fixtures/](fixtures/README.md)
 - 구조: `src/capture`(화면 공유·재생·게임 영역), `src/worker`(분석 Worker·주기 관리), `src/detectors`(인식기), `src/alerts`(알림 대기열·음성), `src/storage`(설정·IndexedDB), `src/ui`(화면·PiP)
 - main 브랜치에 push하면 GitHub Actions가 테스트·빌드 후 GitHub Pages로 배포합니다.

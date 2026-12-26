@@ -4,7 +4,7 @@ import type { Img, Rect } from "../src/core/image";
 import { FakeClock } from "../src/core/clock";
 import { calibrate } from "../src/capture/layout/calibrate";
 import { computeRois } from "../src/capture/layout/roi";
-import { findMinimapInner, LOST_AFTER_MS, manualRect, MinimapTracker } from "../src/detectors/minimap/tracker";
+import { findMinimapInner, LOST_AFTER_MS, manualRect, MinimapTracker, SUSPECT_MS } from "../src/detectors/minimap/tracker";
 import { findRunes } from "../src/detectors/rune/detect";
 import { CONFIRM_HITS, GONE_AFTER_MS, RuneMachine } from "../src/detectors/rune/runeMachine";
 
@@ -80,6 +80,64 @@ describe("미니맵 자동 탐지(FR-5.1)", () => {
     const r2 = t.update(b);
     expect(r2.inner).toEqual(b);
     expect(r2.events).toEqual([{ type: "changed", from: a, to: b }]);
+  });
+
+  describe("미니맵이 가려져 잘못 찾은 테두리(2026-12-26 진단)", () => {
+    const real: Rect = { left: 10, top: 101, right: 197, bottom: 192 };
+    const skillRow: Rect = { left: 60, top: 217, right: 401, bottom: 271 };
+    const setup = () => {
+      const c = new FakeClock(0);
+      const t = new MinimapTracker(c);
+      t.update(real);
+      const step = (r: Parameters<typeof t.update>[0]) => (c.advance(500), t.update(r));
+      return { t, step };
+    };
+
+    test("스킬 창의 목록 한 줄이 11초 보여도 미니맵 자리를 지킨다", () => {
+      const { step } = setup();
+      for (let k = 0; k < 22; k++) {
+        const r = step(skillRow);
+        expect(r.inner).toEqual(real);
+        expect(r.events).toEqual([]);
+      }
+      expect(step(real).events).toEqual([]);
+    });
+
+    test("오른쪽 변이 데미지 숫자에 가려 1초 넓게 보여도 그대로", () => {
+      const { step } = setup();
+      for (let k = 0; k < 4; k++) expect(step({ ...real, right: 401, cut: true }).inner).toEqual(real);
+      expect(step(real).events).toEqual([]);
+    });
+
+    test("오래(30초) 이어지면 정말 옮긴 것으로 보고 받아들인다", () => {
+      const { step } = setup();
+      let r = step(skillRow);
+      for (let k = 0; k < SUSPECT_MS / 500; k++) r = step(skillRow);
+      expect(r.inner).toEqual(skillRow);
+    });
+
+    test("스킬 창을 연 채 시작해 잘못 잡았어도, 진짜 미니맵이 보이면 2번 만에 바로잡는다", () => {
+      const t = new MinimapTracker(new FakeClock(0));
+      t.update(skillRow);
+      t.update(real);
+      expect(t.update(real).inner).toEqual(real);
+    });
+
+    test("맵 이동(모서리는 그대로, 크기만 바뀜)은 전처럼 2번이면 바꾼다", () => {
+      const { step } = setup();
+      const next = { ...real, right: 220, bottom: 173 };
+      step(next);
+      expect(step(next).inner).toEqual(next);
+    });
+
+    test("변이 안 보이면 cut으로 알려 준다", () => {
+      const img = synthMinimap(maps.rune);
+      expect(findMinimapInner(img, SEARCH)!.cut).toBeUndefined();
+      // 오른쪽 세로 변을 지운다
+      const x0 = 20 + maps.rune.width;
+      for (let y = 62; y < 58 + maps.rune.height; y++) for (let x = x0 - 6; x < x0 + 8; x++) img.data.set([30, 30, 42, 255], (y * img.width + x) * 4);
+      expect(findMinimapInner(img, SEARCH)?.cut).toBe(true);
+    });
   });
 
   test("잠깐 못 찾으면(로딩 화면) 마지막 위치를 쓰고, 10초 넘으면 lost → 다시 보이면 found", () => {

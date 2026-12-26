@@ -114,6 +114,16 @@ function keepShot(shot: DiagReport["alertShots"][number]) {
     alertShots.splice(i >= 0 ? i : 0, 1);
   }
 }
+/** 세션 중 바뀐 설정값을 남긴다(알림이 그때의 기준에 맞게 울렸는지 진단에서 확인하려고) */
+function logSettings(a: typeof settings, b: typeof settings) {
+  const diff: string[] = [];
+  for (const k of Object.keys(b) as (keyof typeof b)[]) {
+    if (k === "enabled") {
+      for (const e of Object.keys(b.enabled) as (keyof typeof b.enabled)[]) if (a.enabled[e] !== b.enabled[e]) diff.push(`${e} ${b.enabled[e] ? "켬" : "끔"}`);
+    } else if (a[k] !== b[k]) diff.push(`${k} ${a[k]} → ${b[k]}`);
+  }
+  if (diff.length) logBuff({ type: "settings", text: diff.join(", ") });
+}
 function logBuff(e: Omit<BuffLogEntry, "wall" | "atMs">) {
   buffLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
   if (buffLog.length > BUFF_LOG_MAX) buffLog.shift();
@@ -205,7 +215,7 @@ scheduler.register("buffbar", 4, ({ f }) => {
   }));
   for (const e of res.events) logBuff(e);
   if (res.alerts.length) {
-    const tracks = res.tracks.map((b) => `${b.cls}=${b.remainingSec.toFixed(1)}${b.precision === "minute" ? "m" : "s"}`).join(" ");
+    const tracks = res.tracks.map((b) => `${b.cls}=${b.precision === "minute" ? `${Math.round(b.remainingSec / 60)}m` : `${b.remainingSec.toFixed(1)}s`}`).join(" ");
     for (const a of res.alerts) {
       alerts.raise(a);
       logBuff({ type: "alert", text: a.text, tracks });
@@ -415,7 +425,7 @@ function runeEventText(e: RuneEvent) {
       return "판정 다시 시작";
   }
 }
-const offRect = (r: Rect, dx: number, dy: number): Rect => ({ left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy });
+const offRect = <T extends Rect>(r: T, dx: number, dy: number): T => ({ ...r, left: r.left + dx, top: r.top + dy, right: r.right + dx, bottom: r.bottom + dy });
 
 scheduler.register("rune", 2, ({ f }) => {
   const L = tracker.layout;
@@ -977,6 +987,7 @@ self.onmessage = (e: MessageEvent<ToWorker>) => {
       else stopSession();
       break;
     case "settings": {
+      logSettings(settings, m.settings);
       const wasOn = settings.enabled.stop;
       const runeWasOn = settings.enabled.rune;
       const lieWasOn = settings.enabled.lie;

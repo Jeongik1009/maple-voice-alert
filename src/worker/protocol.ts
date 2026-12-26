@@ -257,7 +257,7 @@ export interface DiagReport {
 export interface BuffLogEntry {
   wall: number;
   atMs: number;
-  type: "seen" | "confirmed" | "reject" | "correct" | "renew" | "end" | "alert" | "session" | "templates";
+  type: "seen" | "confirmed" | "reject" | "correct" | "renew" | "end" | "alert" | "session" | "templates" | "settings";
   cls?: BuffClass;
   text?: string;
   predicted?: number;

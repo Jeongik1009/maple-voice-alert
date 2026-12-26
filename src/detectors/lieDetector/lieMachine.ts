@@ -55,7 +55,19 @@ export function similarity(a: number[], b: number[]): number {
   return saa && sbb ? sab / Math.sqrt(saa * sbb) : 1;
 }
 
-const overlaps = (a: Rect, b: Rect) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+/**
+ * 같은 자리인가: 두 상자가 겹친 넓이 ÷ 합친 넓이. 탐지기 창은 떠 있는 동안 움직이지 않는다.
+ * 조금만 겹쳐도 같은 자리로 보면, 옮겨 다니는 스킬 효과가 3번을 채운다(2026-12-26 오탐: 3번째가 다른 곳).
+ * 글줄 하나를 놓치거나 초 숫자를 못 봐 상자 높이가 달라지는 정도(0.6~0.8)는 같은 자리다.
+ */
+export const SAME_SPOT = 0.5;
+export function spotOverlap(a: Rect, b: Rect): number {
+  const iw = Math.min(a.right, b.right) - Math.max(a.left, b.left);
+  const ih = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+  if (iw <= 0 || ih <= 0) return 0;
+  const area = (r: Rect) => (r.right - r.left) * (r.bottom - r.top);
+  return (iw * ih) / (area(a) + area(b) - iw * ih);
+}
 
 export class LieMachine {
   private state: LieState = "off";
@@ -129,7 +141,7 @@ export class LieMachine {
         if (++this.misses > MISS_TOLERANCE) this.reset();
       } else {
         const boxes = hits.map((h) => h.box);
-        const continues = this.streak > 0 && boxes.some((b) => this.prev.some((p) => overlaps(b, p)));
+        const continues = this.streak > 0 && boxes.some((b) => this.prev.some((p) => spotOverlap(b, p) >= SAME_SPOT));
         if (!continues) this.reset();
         this.misses = 0;
         this.streak++;

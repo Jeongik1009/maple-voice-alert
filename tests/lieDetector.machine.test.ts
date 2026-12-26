@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { FakeClock } from "../src/core/clock";
-import { LieMachine, CONFIRM_HITS, GONE_AFTER_MS, MISS_TOLERANCE, SAME_DIGITS, similarity } from "../src/detectors/lieDetector/lieMachine";
+import { LieMachine, CONFIRM_HITS, GONE_AFTER_MS, MISS_TOLERANCE, SAME_DIGITS, SAME_SPOT, similarity, spotOverlap } from "../src/detectors/lieDetector/lieMachine";
 import type { LieCandidate } from "../src/detectors/lieDetector/detect";
 
 const box = (x = 500, y = 300) => ({ left: x, top: y, right: x + 300, bottom: y + 250 });
@@ -31,6 +31,25 @@ describe("LieMachine", () => {
     expect(r.alert).toBe("raise");
     expect(m.current).toBe("present");
     expect(r.events.some((e) => e.type === "appeared")).toBe(true);
+  });
+
+  test("3번이 서로 다른 자리면 알리지 않는다(2026-12-26 실제 오탐의 상자: 3번째가 조금만 겹치는 다른 곳)", () => {
+    const { tick } = setup();
+    const at = (left: number, top: number, right: number, bottom: number): LieCandidate => ({ type: "BLUE_CAPTCHA", box: { left, top, right, bottom }, clues: ["a", "b"], ok: true });
+    expect(tick([at(535, 233, 815, 407)]).alert).toBeNull();
+    expect(tick([at(535, 233, 819, 403)]).alert).toBeNull();
+    expect(tick([]).alert).toBeNull();
+    expect(tick([at(719, 367, 869, 479), at(721, 379, 867, 467)]).alert).toBeNull();
+  });
+
+  test("같은 창인데 초 숫자를 못 봐 상자 높이만 달라지면 같은 자리로 센다", () => {
+    const { tick } = setup();
+    // 실제 파란 판: 띠 196×44, 숫자를 보면 위로 띠 폭의 0.95배, 못 보면 0.55배
+    const at = (top: number): LieCandidate => ({ type: "BLUE_CAPTCHA", box: { left: 403, top, right: 631, bottom: 298 }, clues: ["a", "b"], ok: true });
+    tick([at(134)]);
+    tick([at(146)]);
+    expect(tick([at(134)]).alert).toBe("raise");
+    expect(spotOverlap(at(68).box, at(146).box)).toBeGreaterThan(SAME_SPOT);
   });
 
   test("사이에 한 번 놓친 검사는 봐준다(2026-12-20 실제 탐지기: 보임·놓침·보임·보임)", () => {

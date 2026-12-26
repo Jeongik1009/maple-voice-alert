@@ -459,7 +459,8 @@ function blueCaptcha(sm: Small): SmallCand[] {
     if (!b) continue;
     const sw = b.right - b.left;
     const sh = b.bottom - b.top;
-    if (sw < 40 || sh < 8 || sw / sh < 2.5 || sw / sh > 9) continue;
+    // 진짜 띠는 196×44(가로:세로 4.3~4.5)
+    if (sw < 40 || sh < 8 || sw / sh < 3 || sw / sh > 6.5) continue;
     const ink = ratioIn(K, w, b);
     if (ink < 0.55) continue;
     // 진짜 글자 그림 띠는 반듯한 사각형이라 맨 위·아래 두 줄이 꽉 찬다(실측 0.82~0.98).
@@ -471,12 +472,17 @@ function blueCaptcha(sm: Small): SmallCand[] {
     if (b.top - Math.round(0.55 * sw) < 0) continue;
     const m = Math.max(3, Math.round(0.08 * sw));
     // 띠 양옆 여백과 띠 위쪽(안내 글줄이 있는 곳)이 파란 판.
-    // 실측: 진짜 판 80~95%, 탐지기가 아닌 실제 게임 화면(진단 프레임·알림 그림 178장)은 옆 5%·위 12% 이하
     const left = ratioIn(P, w, { left: b.left - m, right: b.left - 1, top: b.top, bottom: b.bottom });
     const right = ratioIn(P, w, { left: b.right + 1, right: b.right + m, top: b.top, bottom: b.bottom });
     const above = ratioIn(P, w, { left: b.left - m, right: b.right + m, top: b.top - Math.round(0.55 * sw), bottom: b.top - 2 });
+    // 띠 아래에도 판이 이어진다(진짜 판은 띠 높이만큼 더 있음).
+    const below = ratioIn(P, w, { left: b.left - m, right: b.right + m, top: b.bottom + 1, bottom: b.bottom + Math.round(0.2 * sw) });
+    // 띠는 하늘색 바탕에 빨간 글자이거나 빨간 바탕이라, 어느 쪽이든 빨강이 있다(실측 5% 이상).
+    const red = ratioIn(makeMask(sm, RED), w, b);
     const clues = ["빨강·하늘색 글자 그림"];
-    const panel = Math.min(left, right) >= 0.4 && above >= 0.35;
+    // 파란 맵 + 하늘색 스킬 효과(2026-12-26 '최하층 통로 6' 오탐)와의 실측 차이:
+    //   진짜(배경 15% 비침 포함) 옆 85%↑ 위 73%↑ 아래 91%↑ 빨강 5%↑ / 오탐 옆 66~99% 위 41~90% 아래 11~59% 빨강 0%
+    const panel = Math.min(left, right) >= 0.45 && above >= 0.4 && below >= 0.65 && red >= 0.02;
     if (panel) clues.push("파란 판");
     // 초 숫자: 띠 위 판의 위쪽, 가운데 옅은 노란 덩어리
     let digits: Rect | undefined;
@@ -512,7 +518,7 @@ function blueCaptcha(sm: Small): SmallCand[] {
       box: { left: b.left - m, right: b.right + m, top: digits?.top ?? b.top - Math.round(0.55 * sw), bottom: b.bottom },
       clues,
       ok,
-      reason: ok ? undefined : `띠 옆 파랑 ${Math.round(Math.min(left, right) * 100)}% 위 ${Math.round(above * 100)}%`,
+      reason: ok ? undefined : `띠 옆 파랑 ${Math.round(Math.min(left, right) * 100)}% 위 ${Math.round(above * 100)}% 아래 ${Math.round(below * 100)}% 빨강 ${Math.round(red * 100)}%`,
     });
   }
   return out;

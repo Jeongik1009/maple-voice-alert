@@ -229,6 +229,14 @@ describe("거짓말 탐지기 감지: 오탐 금지", () => {
       expect(all.filter((c) => c.ok)).toEqual([]);
     });
 
+  // 2026-12-26 진단: 아르테리아 '최하층 통로 6'의 파란 벽 앞에서 몬스터·검 둘레의 하늘색 빛을 파란 판 한글 입력형으로 잘못 알림.
+  // 1/2 그림에서 후보 둘레만(이름표 없는 부분). scale 1로 검사.
+  for (const f of ["neg_blue_glow_a_125x90", "neg_blue_glow_b_110x85"])
+    test(`실제 오탐 화면 ${f} → 없음`, async () => {
+      const img = await loadFixture(`lie_detector/${f}.png`);
+      expect(findLieDetector(img, imgRect(img), 1).filter((c) => c.ok)).toEqual([]);
+    });
+
   // 2026-12-24 진단: 이벤트 진행 글("레벨 범위 몬스터 (챌린저스 …) 2066 / 40000" 5줄)과 그 위 노란 배경 조각을 클릭형으로 잘못 알림.
   // neg_sky_box: 발판과 나무 사이 하늘 + 빨간 MISS·복숭아를 한글 입력형 후보로 봄(알림까지는 안 감).
   // Worker가 보는 1/2 그림(512폭)의 위쪽만. scale 1로 검사.
