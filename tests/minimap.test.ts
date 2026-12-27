@@ -4,7 +4,7 @@ import type { Img, Rect } from "../src/core/image";
 import { FakeClock } from "../src/core/clock";
 import { calibrate } from "../src/capture/layout/calibrate";
 import { computeRois } from "../src/capture/layout/roi";
-import { findMinimapInner, LOST_AFTER_MS, manualRect, MinimapTracker, SUSPECT_MS } from "../src/detectors/minimap/tracker";
+import { findMinimapInner, isMapMove, LOST_AFTER_MS, manualRect, MinimapTracker, SUSPECT_MS } from "../src/detectors/minimap/tracker";
 import { findRunes } from "../src/detectors/rune/detect";
 import { CONFIRM_HITS, GONE_AFTER_MS, RuneMachine } from "../src/detectors/rune/runeMachine";
 
@@ -128,6 +128,11 @@ describe("미니맵 자동 탐지(FR-5.1)", () => {
       const next = { ...real, right: 220, bottom: 173 };
       step(next);
       expect(step(next).inner).toEqual(next);
+    });
+
+    test("맵 이동은 크기가 달라졌을 때만(창이 움직이면 자리만 바뀐다)", () => {
+      expect(isMapMove(real, { ...real, right: real.right + 39, bottom: real.bottom + 45 })).toBe(true);
+      expect(isMapMove(real, { left: 30, top: 80, right: 217, bottom: 171 })).toBe(false);
     });
 
     test("변이 안 보이면 cut으로 알려 준다", () => {

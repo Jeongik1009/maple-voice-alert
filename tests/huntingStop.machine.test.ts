@@ -45,6 +45,23 @@ describe("사냥 멈춤 상태 기계(FR-6.4)", () => {
     expect(alertsOf(more)).toEqual(["raise"]);
   });
 
+  test("맵을 옮기면 새 맵의 첫 활동부터 다시 판정한다(2026-12-27 진단: 마을로 갈 때마다 울림)", () => {
+    const { c, m } = started();
+    run(m, c, 2000, dmg);
+    run(m, c, 3000, quiet);
+    expect(m.mapChanged()).toBeNull();
+    expect(alertsOf(run(m, c, 50_000, quiet))).toEqual([]);
+    // 새 사냥터에서 때리기 시작하면 바로 평소처럼
+    run(m, c, 1000, dmg);
+    expect(m.current).toBe("armed");
+    expect(alertsOf(run(m, c, 9_000, quiet))).toEqual(["raise"]);
+    // 멈춤 알림 중에 맵을 옮기면 알림을 끈다
+    expect(m.mapChanged()).toBe("clear");
+    expect(m.current).toBe("waiting");
+    // 활동이 끝내 없으면 60초 + 9초 뒤에는 알린다
+    expect(alertsOf(run(m, c, FIRST_ACTIVITY_WAIT_MS + 9_250, quiet))).toEqual(["raise"]);
+  });
+
   test("활동 뒤 9초 무활동이면 멈춤 1번(반복은 AlertManager가 한다), 9초 전에는 울리지 않는다", () => {
     const { c, m } = started();
     run(m, c, 2000, dmg);

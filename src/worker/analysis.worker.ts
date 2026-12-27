@@ -27,7 +27,7 @@ import {
 import { EXP_MIN_CHANGED, expDiff, expRect, expSignature, type ExpSignature } from "../detectors/huntingStop/exp";
 import { HuntingStopMachine, type HuntEvent } from "../detectors/huntingStop/stopMachine";
 import { CALIBRATE_MS, DamageCalibrator } from "../detectors/huntingStop/calibrate";
-import { findMinimapInner, manualRect, MinimapTracker, type ManualMinimap, type MinimapEvent } from "../detectors/minimap/tracker";
+import { findMinimapInner, isMapMove, manualRect, MinimapTracker, type ManualMinimap, type MinimapEvent } from "../detectors/minimap/tracker";
 import { findRunes } from "../detectors/rune/detect";
 import { findLieDetector, type LieCandidate, type LieType } from "../detectors/lieDetector/detect";
 import { LieMachine, type LieEvent } from "../detectors/lieDetector/lieMachine";
@@ -103,14 +103,14 @@ const BUFF_LOG_MAX = 600;
 const ALERT_SHOTS_MAX = 32;
 /** 같은 문장 그림은 최근 몇 장만(2026-12-20 진단: 야누스 알림 그림 25장이 칸을 채워 탐지기 근소 탈락 그림이 밀려남) */
 const SAME_SHOT_MAX = 4;
-const isLieShot = (text: string) => text.includes("탐지기");
-/** 알림 순간 그림을 남긴다. 같은 문장은 SAME_SHOT_MAX장까지, 칸이 차면 탐지기 그림이 아닌 가장 오래된 것부터 지운다. */
+const isKeptShot = (text: string) => text.includes("탐지기") || text === STOP_TEXT;
+/** 알림 순간 그림을 남긴다. 같은 문장은 SAME_SHOT_MAX장까지, 칸이 차면 탐지기·사냥 멈춤 그림이 아닌 가장 오래된 것부터 지운다. */
 function keepShot(shot: DiagReport["alertShots"][number]) {
   alertShots.push(shot);
   const same = alertShots.filter((a) => a.text === shot.text);
   if (same.length > SAME_SHOT_MAX) alertShots.splice(alertShots.indexOf(same[0]), 1);
   if (alertShots.length > ALERT_SHOTS_MAX) {
-    const i = alertShots.findIndex((a) => !isLieShot(a.text));
+    const i = alertShots.findIndex((a) => !isKeptShot(a.text));
     alertShots.splice(i >= 0 ? i : 0, 1);
   }
 }
@@ -253,7 +253,8 @@ let huntCtx = huntCanvas.getContext("2d", { willReadFrequently: true })!;
 
 function logHunt(e: Omit<HuntLogEntry, "wall" | "atMs">) {
   huntLog.push({ wall: Date.now(), atMs: Math.round(now() - startedAt), ...e });
-  if (huntLog.length > HUNT_LOG_MAX) huntLog.shift();
+  // 1초 요약부터 지운다. 멈춤 알림·상태 바뀜은 몇 시간 뒤 받은 진단서에도 남아야 한다.
+  if (huntLog.length > HUNT_LOG_MAX) huntLog.splice(Math.max(0, huntLog.findIndex((x) => x.type === "sec")), 1);
 }
 
 const huntWanted = () => session !== "idle" && settings.enabled.stop;
@@ -430,7 +431,7 @@ const offRect = <T extends Rect>(r: T, dx: number, dy: number): T => ({ ...r, le
 scheduler.register("rune", 2, ({ f }) => {
   const L = tracker.layout;
   const rois = tracker.rois;
-  if (!L || !rois || layoutLost || (!runeWanted() && !debugOn)) {
+  if (!L || !rois || layoutLost || (!runeWanted() && !huntWanted() && !debugOn)) {
     runeDebug = null;
     return;
   }
@@ -449,6 +450,11 @@ scheduler.register("rune", 2, ({ f }) => {
   liveMinimap = mm.inner;
   runeStatusCache = { minimap: mm.source, lost: mm.lost, hasManual: !!manualMinimap };
   for (const e of mm.events) logRune({ type: "minimap", text: minimapEventText(e), rect: "rect" in e ? e.rect : "to" in e ? e.to : undefined });
+  // 크기가 달라져야 맵 이동으로 본다(창 크기·위치만 바뀌면 자리만 달라진다)
+  if (huntWanted() && mm.events.some((e) => e.type === "changed" && isMapMove(e.from, e.to))) {
+    if (hunt.mapChanged() === "clear") alerts.clear("stop");
+    logHunt({ type: "event", state: hunt.current, text: "맵 이동 → 새 맵의 첫 활동부터 다시 판정" });
+  }
   const hits = mm.inner ? findRunes(img, offRect(mm.inner, -sr.left, -sr.top)).map((x) => ({ ...x, cx: x.cx + sr.left, cy: x.cy + sr.top })) : [];
   const seen = hits.some((x) => x.ok);
   if (debugOn) runeDebug = { minimap: mm.inner, source: mm.source, hits: hits.map(({ cx, cy, ok }) => ({ cx, cy, ok })) };

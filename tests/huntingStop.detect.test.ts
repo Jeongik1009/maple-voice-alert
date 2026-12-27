@@ -142,6 +142,31 @@ describe("EXP 변화(FR-6.2)", () => {
     const cx = (L.game.left + L.game.right) / 2;
     expect(r.top).toBeGreaterThan(L.anchors.statusBars.mpBottom);
     expect(Math.abs((r.left + r.right) / 2 - cx)).toBeLessThan(2);
+    expect(r.bottom - r.top).toBeLessThanOrEqual(10);
+  });
+
+  test("04: EXP 막대 아래로 비치는 게임 배경이 번쩍여도 변화 없음(2026-12-27 진단: 멈춤 알림이 안 울린 원인)", () => {
+    const L = lays.f04;
+    const r = expRect(L);
+    const img = { ...imgs.f04, data: new Uint8ClampedArray(imgs.f04.data) };
+    // 막대(EXP 9줄) 바로 아래 줄부터 게임 아래 끝까지 흰색으로
+    for (let y = L.anchors.statusBars.mpBottom + 16; y < L.game.bottom; y++)
+      for (let x = 0; x < img.width; x++) img.data.fill(255, (y * img.width + x) * 4, (y * img.width + x) * 4 + 3);
+    expect(expDiff(expSignature(imgs.f04, r), expSignature(img, r))).toBe(0);
+  });
+
+  test("연두색 막대가 글자 뒤까지 차도 흰 글자만 본다: 배경은 0, 밝기 ±2%는 변화 없음, 숫자가 바뀌면 변화", async () => {
+    // 진단 그림: EXP 영역 둘레 20px. 영역은 왼쪽 위 (20, 20), 260×10
+    const [a, b] = await Promise.all(["a", "b"].map((k) => loadFixture(`exp/bar_behind_${k}_300x31.png`)));
+    const r = { left: 20, top: 20, right: 280, bottom: 30 };
+    const sa = expSignature(a, r);
+    const white = sa.cells.filter((c) => c === 2).length;
+    expect(white).toBeGreaterThan(150);
+    expect(white).toBeLessThan(700);
+    // 글자가 없는 왼쪽 40px은 모두 바탕
+    for (let y = 0; y < 10; y++) for (let x = 0; x < 40; x++) expect(sa.cells[y * 260 + x]).toBe(0);
+    expect(expDiff(expSignature(bright(a, 1.02), r), expSignature(bright(a, 0.98), r))).toBeLessThan(EXP_MIN_CHANGED);
+    expect(expDiff(sa, expSignature(b, r))).toBeGreaterThan(60);
   });
 
   test("04: 글자 줄에 밝은 글자가 있고, 같은 화면(밝기 ±2%)은 변화 없음", () => {

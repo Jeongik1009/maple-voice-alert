@@ -40,6 +40,28 @@ for (const x of (w.runeLog ?? []).filter((x) => x.type === "minimap" || x.type =
 head("사냥 멈춤");
 for (const x of (w.huntLog ?? []).filter((x) => x.type === "alert" || (x.type === "event" && !x.text.startsWith("데미지 없이")))) console.log(at(x.wall), x.type, x.text);
 
+{
+  // 데미지도 뚜렷한 EXP 상승(60칸 이상)도 없던 구간이 설정한 초를 넘겼는데 알림이 없으면 놓친 것
+  const secs = (w.huntLog ?? []).filter((x) => x.type === "sec");
+  const stops = (w.huntLog ?? []).filter((x) => x.type === "alert").map((x) => x.wall);
+  const lim = r.settings.stopThresholdSec * 1000;
+  const small = secs.filter((x) => x.exp && x.expN < 60).length;
+  console.log(`1초 기록 ${secs.length}개, 경험치 글자가 조금만(60칸 미만) 바뀐 초 ${small}개`);
+  let from = null;
+  let prev = null;
+  for (const x of secs) {
+    if (prev && x.wall - prev.wall > 3000) from = null;
+    if (from === null || x.dmg >= w.damageModel.threshold || (x.exp && x.expN >= 60)) {
+      if (from !== null && x.wall - from > lim + 1000) {
+        const a = stops.find((s) => s >= from && s <= x.wall);
+        console.log(at(from), `조용했던 ${Math.round((x.wall - from) / 1000)}초:`, a ? `${Math.round((a - from) / 1000)}초 만에 알림` : "알림 없음");
+      }
+      from = x.wall;
+    }
+    prev = x;
+  }
+}
+
 head("화면 이상·성능");
 for (const x of w.healthLog ?? []) console.log(JSON.stringify(x));
 console.log("판정 간격", JSON.stringify(w.tick), "가장 늦은 처리", w.latencyMaxMs, "ms");

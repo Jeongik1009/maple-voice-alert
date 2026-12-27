@@ -5,6 +5,7 @@ import type { Clock } from "../../core/clock";
  * waiting --(첫 활동 또는 시작 후 60초)--> armed --(무활동 ≥ 판정 시간)--> stopped --(활동)--> armed
  * - 화면 이상 경고(공유 끊김·화면 멈춤·게임 영역 못 찾음) 중에는 판정을 멈추고, 풀리면 무활동 시간을 처음부터 센다.
  *   같은 화면이 계속 들어와 "사냥 멈춤"까지 겹쳐 울리는 것을 막는다.
+ * - 맵을 옮기면(미니맵이 바뀌면) waiting으로 돌아가 새 맵의 첫 활동부터 다시 판정한다(마을에 가면 60초 뒤부터).
  * - 거짓말 탐지기 알림 중에는 멈춤 알림을 내지 않는다(M4에서 연결).
  */
 export type HuntState = "off" | "waiting" | "armed" | "stopped" | "paused";
@@ -85,6 +86,19 @@ export class HuntingStopMachine {
   stop(): "clear" | null {
     const was = this.alerting;
     this.state = "off";
+    this.alerting = false;
+    return was ? "clear" : null;
+  }
+
+  /** 맵을 옮겼다: 새 맵의 첫 활동(또는 60초)까지 판정을 미룬다. 켜져 있던 알림을 끄라고 돌려준다. */
+  mapChanged(): "clear" | null {
+    if (this.state === "off") return null;
+    const t = this.clock.now();
+    const was = this.alerting;
+    if (this.state === "paused") this.beforePause = "waiting";
+    else this.state = "waiting";
+    this.startedAt = t;
+    this.idleFrom = t;
     this.alerting = false;
     return was ? "clear" : null;
   }

@@ -134,3 +134,6 @@ export function manualRect(m: ManualMinimap | null, game: Rect): Rect | null {
   if (!m) return null;
   return { left: game.left + m.dx, top: game.top + m.dy, right: game.left + m.dx + m.w, bottom: game.top + m.dy + m.h };
 }
+
+/** 미니맵 크기가 달라졌으면 맵을 옮긴 것(크기가 같은 맵끼리는 알 수 없다). */
+export const isMapMove = (a: Rect, b: Rect) => Math.abs(a.right - a.left - (b.right - b.left)) > SAME_TOL || Math.abs(a.bottom - a.top - (b.bottom - b.top)) > SAME_TOL;
