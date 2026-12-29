@@ -55,6 +55,9 @@ export const FIRST_ACTIVITY_WAIT_MS = 60_000;
  */
 export const MAX_UPDATE_GAP_MS = 2000;
 
+/** 맵을 옮긴 직후 이만큼은 활동으로 치지 않는다(화면이 바뀌며 EXP 글자·그림이 새로 뜨는 것을 첫 활동으로 본 진단, 2026-12-29). */
+export const MAP_SETTLE_MS = 3000;
+
 export class HuntingStopMachine {
   private state: HuntState = "off";
   private startedAt = 0;
@@ -67,6 +70,7 @@ export class HuntingStopMachine {
   /** paused 전에 있던 상태 */
   private beforePause: HuntState = "waiting";
   private lastUpdateAt: number | null = null;
+  private settleUntil = 0;
 
   constructor(private clock: Clock) {}
 
@@ -80,6 +84,7 @@ export class HuntingStopMachine {
     this.longestGapMs = 0;
     this.alerting = false;
     this.lastUpdateAt = null;
+    this.settleUntil = 0;
   }
 
   /** 세션 정지·알림 끔. 켜져 있던 알림을 끄라고 돌려준다. */
@@ -95,6 +100,7 @@ export class HuntingStopMachine {
     if (this.state === "off") return null;
     const t = this.clock.now();
     const was = this.alerting;
+    this.settleUntil = t + MAP_SETTLE_MS;
     if (this.state === "paused") this.beforePause = "waiting";
     else this.state = "waiting";
     this.startedAt = t;
@@ -138,7 +144,7 @@ export class HuntingStopMachine {
       events.push({ type: "unpaused" });
     }
 
-    const active = input.damage || input.exp;
+    const active = (input.damage || input.exp) && t >= this.settleUntil;
     if (active) {
       const kind = input.damage ? "damage" : "exp";
       const gap = t - this.idleFrom;

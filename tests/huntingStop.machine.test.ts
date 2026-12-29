@@ -62,6 +62,17 @@ describe("사냥 멈춤 상태 기계(FR-6.4)", () => {
     expect(alertsOf(run(m, c, FIRST_ACTIVITY_WAIT_MS + 9_250, quiet))).toEqual(["raise"]);
   });
 
+  test("맵을 옮긴 직후 3초 안의 변화는 첫 활동으로 치지 않는다(2026-12-29 진단: 마을 도착 1초 만에 세기 시작해 12초 뒤 울림)", () => {
+    const { c, m } = started();
+    run(m, c, 2000, dmg);
+    m.mapChanged();
+    run(m, c, 1000, exp);
+    expect(m.current).toBe("waiting");
+    expect(alertsOf(run(m, c, 30_000, quiet))).toEqual([]);
+    run(m, c, 250, dmg);
+    expect(m.current).toBe("armed");
+  });
+
   test("활동 뒤 9초 무활동이면 멈춤 1번(반복은 AlertManager가 한다), 9초 전에는 울리지 않는다", () => {
     const { c, m } = started();
     run(m, c, 2000, dmg);

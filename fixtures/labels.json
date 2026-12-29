@@ -137,6 +137,9 @@
     "neg_event_progress_a_512x90.png": { "type": "NONE", "lie_detector": false, "note": "실제 오탐(2026-12-24 진단 20:13:34). Worker가 보는 1/2 그림의 위쪽 90줄. 이벤트 진행 글 5줄(노란 글씨)을 클릭형으로 잘못 알림. scale 1로 검사", "verified": true },
     "neg_event_progress_b_512x90.png": { "type": "NONE", "lie_detector": false, "note": "같은 글(20:14:27, 후보까지만)", "verified": true },
     "neg_sky_box_512x130.png": { "type": "NONE", "lie_detector": false, "note": "실제 후보 오인(2026-12-24 진단 20:17:41, 알림까지는 안 감). 1/2 그림의 위쪽 130줄. 하늘 + 빨간 MISS·복숭아를 한글 입력형 후보로 봄", "verified": true },
+    "neg_sky_between_buffs_110x44.png": { "type": "NONE", "lie_detector": false, "note": "2026-12-27 진단 23:08:28(후보까지만). 버프 두 줄 사이로 보인 하늘을 한글 입력형 상자로 봄", "verified": true },
+    "neg_wall_by_tooltip_110x70.png": { "type": "NONE", "lie_detector": false, "note": "2026-12-27 진단 23:13:12(후보까지만). 장비 설명창 옆 청록 벽을 시작 안내 창으로 봄", "verified": true },
+    "neg_red_title_106x75.png": { "type": "NONE", "lie_detector": false, "note": "실제 오탐(2026-12-29 진단 18:59:41). 1/2 그림에서 칭호 띠 둘레만. 파란 벽 앞 빨간 칭호를 파란 판 한글 입력형으로 잘못 알림", "verified": true },
     "neg_blue_glow_a_125x90.png": { "type": "NONE", "lie_detector": false, "note": "실제 오탐(2026-12-26 진단 12:35:34). 1/2 그림에서 후보 둘레만. 파란 벽 앞 하늘색 스킬 빛을 파란 판 한글 입력형으로 잘못 알림", "verified": true },
     "neg_blue_glow_b_110x85.png": { "type": "NONE", "lie_detector": false, "note": "같은 맵(12:26:34, 후보까지만). 몬스터 둘레 하늘색 빛", "verified": true },
     "neg_blue_glow_c_110x85.png": { "type": "NONE", "lie_detector": false, "note": "실제 오탐(2026-12-26 진단 12:54:52, 최하층 통로 5). 몬스터 둘레 하늘색 빛", "verified": true }

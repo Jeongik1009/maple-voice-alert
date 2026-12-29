@@ -138,6 +138,8 @@ const BAND_TEAL: Pred = (h, s, v) => h >= 180 && h <= 210 && s >= 140 && v >= 55
 const CAPTCHA_INK: Pred = (h, s, v) => (s >= 50 && v >= 80 && (h <= 25 || h >= 325)) || (s >= 60 && v >= 170 && h >= 165 && h <= 205);
 /** 파란 판 한글 입력형의 판: 반투명이라 뒤 화면이 비쳐 색이 흔들리므로 PANEL_BLUE보다 넓게 본다(실측 색상 205~225, 채도 150~200) */
 const LD_BLUE: Pred = (h, s, v) => h >= 198 && h <= 235 && s >= 90 && v >= 70 && v <= 215;
+/** 파란 판 한글 입력형 띠 안의 하늘색·파랑(하늘색 바탕이거나, 빨간 바탕 위의 글자) */
+const STRIP_TEAL: Pred = (h, s, v) => h >= 150 && h <= 225 && s >= 60 && v >= 90;
 /** 파란 판 위의 옅은 노란 글씨(초 숫자). 판 색이 비쳐 채도가 낮다. */
 const SOFT_YELLOW: Pred = (h, s, v) => h >= 35 && h <= 70 && s >= 60 && v >= 140;
 
@@ -403,7 +405,8 @@ function textCaptcha(sm: Small): SmallCand[] {
     if (!b) continue;
     const bw = b.right - b.left;
     const bh = b.bottom - b.top;
-    if (bw < 60 || bh < 10 || bw / bh < 2.5 || bw / bh > 9) continue;
+    // 진짜 상자 높이는 22칸(0.75배 화면 16칸). 버프 두 줄 사이로 보인 하늘(높이 10)을 뺀다(2026-12-27 진단).
+    if (bw < 60 || bh < 13 || bw / bh < 2.5 || bw / bh > 9) continue;
     const clues: string[] = [];
     // 반듯한 상자: 안쪽은 하늘색(+빨간 글자)으로 차 있고, 바깥 둘레는 하늘색이 거의 없다
     const inside = ratioIn(C, w, b) + ratioIn(R, w, b);
@@ -459,8 +462,8 @@ function blueCaptcha(sm: Small): SmallCand[] {
     if (!b) continue;
     const sw = b.right - b.left;
     const sh = b.bottom - b.top;
-    // 진짜 띠는 196×44(가로:세로 4.3~4.5)
-    if (sw < 40 || sh < 8 || sw / sh < 3 || sw / sh > 6.5) continue;
+    // 진짜 띠는 196×44(가로:세로 4.3~4.5, 1/2 그림에서 98×22). 0.75배 화면까지만 보고, 그보다 작은 칭호·이름표 띠(높이 약 18)는 뺀다.
+    if (sw < 60 || sh < 13 || sw / sh < 3 || sw / sh > 6.5) continue;
     const ink = ratioIn(K, w, b);
     if (ink < 0.55) continue;
     // 진짜 글자 그림 띠는 반듯한 사각형이라 맨 위·아래 두 줄이 꽉 찬다(실측 0.82~0.98).
@@ -479,10 +482,12 @@ function blueCaptcha(sm: Small): SmallCand[] {
     const below = ratioIn(P, w, { left: b.left - m, right: b.right + m, top: b.bottom + 1, bottom: b.bottom + Math.round(0.2 * sw) });
     // 띠는 하늘색 바탕에 빨간 글자이거나 빨간 바탕이라, 어느 쪽이든 빨강이 있다(실측 5% 이상).
     const red = ratioIn(makeMask(sm, RED), w, b);
+    // 빨간 바탕이어도 글자는 하늘색·파랑이다(실측 8% 이상). 빨간 칭호 띠("MVP 레드" 등)는 글자가 흰색이라 0%.
+    const teal = ratioIn(makeMask(sm, STRIP_TEAL), w, b);
     const clues = ["빨강·하늘색 글자 그림"];
     // 파란 맵 + 하늘색 스킬 효과(2026-12-26 '최하층 통로 6' 오탐)와의 실측 차이:
     //   진짜(배경 15% 비침 포함) 옆 85%↑ 위 73%↑ 아래 91%↑ 빨강 5%↑ / 오탐 옆 66~99% 위 41~90% 아래 11~59% 빨강 0%
-    const panel = Math.min(left, right) >= 0.45 && above >= 0.4 && below >= 0.65 && red >= 0.02;
+    const panel = Math.min(left, right) >= 0.45 && above >= 0.4 && below >= 0.65 && red >= 0.02 && teal >= 0.04;
     if (panel) clues.push("파란 판");
     // 초 숫자: 띠 위 판의 위쪽, 가운데 옅은 노란 덩어리
     let digits: Rect | undefined;
@@ -518,7 +523,7 @@ function blueCaptcha(sm: Small): SmallCand[] {
       box: { left: b.left - m, right: b.right + m, top: digits?.top ?? b.top - Math.round(0.55 * sw), bottom: b.bottom },
       clues,
       ok,
-      reason: ok ? undefined : `띠 옆 파랑 ${Math.round(Math.min(left, right) * 100)}% 위 ${Math.round(above * 100)}% 아래 ${Math.round(below * 100)}% 빨강 ${Math.round(red * 100)}%`,
+      reason: ok ? undefined : `띠 옆 파랑 ${Math.round(Math.min(left, right) * 100)}% 위 ${Math.round(above * 100)}% 아래 ${Math.round(below * 100)}% 빨강 ${Math.round(red * 100)}% 하늘 ${Math.round(teal * 100)}%`,
     });
   }
   return out;
@@ -668,9 +673,10 @@ function ldWindow(sm: Small): SmallCand[] {
     out.push({ type: "LD_WINDOW", box: c, clues, ok, reason: ok ? undefined : `테두리 ${ring * 4}/4변, 파란 버튼 ${blue.length}` });
   }
   // 3) 청록 띠 2개가 같은 폭으로 위아래(시작 안내): 첫 띠 왼쪽에 큰 노란 숫자("N초 후") 또는 띠 둘레가 어두운 판
+  // 진짜 띠 폭은 126칸(0.75배 화면 94칸). 장비 설명창 옆으로 보인 청록 벽(폭 63)을 뺀다(2026-12-27 진단).
   const T = makeMask(sm, BAND_TEAL);
   const Y = makeMask(sm, YELLOW);
-  const bands = components(T, w, h, 200).filter((c) => cw(c) >= 60 && cw(c) / ch(c) >= 2 && cw(c) / ch(c) <= 12 && fill(c) >= 0.55);
+  const bands = components(T, w, h, 200).filter((c) => cw(c) >= 80 && cw(c) / ch(c) >= 2 && cw(c) / ch(c) <= 12 && fill(c) >= 0.55);
   let yComps: Comp[] | null = null;
   for (const a of bands) {
     const b = bands.find(

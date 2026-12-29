@@ -229,6 +229,27 @@ describe("거짓말 탐지기 감지: 오탐 금지", () => {
       expect(all.filter((c) => c.ok)).toEqual([]);
     });
 
+  // 2026-12-29 진단: 파란 벽 앞 다른 유저의 빨간 "MVP 레드" 칭호 띠를 파란 판 한글 입력형으로 4번 잘못 알림. 칭호 둘레만(이름표 없는 부분).
+  // 크기(진짜의 절반)와 색(하늘색 글자 없음)이 따로 걸러야 하므로 2배로 키운 것도 본다.
+  for (const k of [1, 2])
+    test(`실제 오탐 화면: 빨간 칭호 띠 ${k}배 → 없음`, async () => {
+      const src = await loadFixture("lie_detector/neg_red_title_106x75.png");
+      const img = { width: src.width * k, height: src.height * k, data: new Uint8ClampedArray(src.data.length * k * k) };
+      for (let y = 0; y < img.height; y++)
+        for (let x = 0; x < img.width; x++) {
+          const i = (Math.floor(y / k) * src.width + Math.floor(x / k)) * 4;
+          img.data.set(src.data.subarray(i, i + 4), (y * img.width + x) * 4);
+        }
+      expect(findLieDetector(img, imgRect(img), 1).filter((c) => c.ok)).toEqual([]);
+    });
+
+  // 2026-12-27 진단: 알림 전 후보까지만 갔던 두 화면(버프 두 줄 사이의 하늘, 장비 설명창 옆의 청록 벽)
+  for (const f of ["neg_sky_between_buffs_110x44", "neg_wall_by_tooltip_110x70"])
+    test(`실제 오탐 후보 ${f} → 없음`, async () => {
+      const img = await loadFixture(`lie_detector/${f}.png`);
+      expect(findLieDetector(img, imgRect(img), 1).filter((c) => c.ok)).toEqual([]);
+    });
+
   // 2026-12-26 진단: 아르테리아 '최하층 통로 6'의 파란 벽 앞에서 몬스터·검 둘레의 하늘색 빛을 파란 판 한글 입력형으로 잘못 알림.
   // 1/2 그림에서 후보 둘레만(이름표 없는 부분). scale 1로 검사.
   for (const f of ["neg_blue_glow_a_125x90", "neg_blue_glow_b_110x85", "neg_blue_glow_c_110x85"])
