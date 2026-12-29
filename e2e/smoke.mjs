@@ -384,6 +384,9 @@ try {
   await page.getByTestId("start").click();
   await page.waitForFunction(() => window.__mva.store.get().status?.hunting?.state === "armed", null, { timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(2500);
+  // 앞 화면과 미니맵 크기가 달라 "맵 이동"으로 보면 3초 동안 활동을 세지 않는다(MAP_SETTLE_MS). 그 뒤 다시 판정하는지 본다.
+  await page.waitForFunction(() => window.__mva.store.get().status?.hunting?.state === "armed", null, { timeout: 5000 }).catch(() => {});
+  await page.waitForTimeout(300);
   {
     const h = await hunting();
     const tile = await pip.locator(".tile", { hasText: "사냥" }).locator(".tile-value").textContent().catch(() => "");
